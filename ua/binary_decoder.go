@@ -21,14 +21,29 @@ var (
 
 // BinaryDecoder decodes the UA binary protocol.
 type BinaryDecoder struct {
-	r  io.Reader
-	ec EncodingContext
-	bs [8]byte
+	r     io.Reader
+	ec    EncodingContext
+	bs    [8]byte
+	depth int
 }
 
 // NewBinaryDecoder returns a new decoder that reads from an io.Reader.
 func NewBinaryDecoder(r io.Reader, ec EncodingContext) *BinaryDecoder {
-	return &BinaryDecoder{r, ec, [8]byte{}}
+	return &BinaryDecoder{r, ec, [8]byte{}, 0}
+}
+
+const maxDecodingDepth = 100
+
+func (dec *BinaryDecoder) enterNested() error {
+	if dec.depth >= maxDecodingDepth {
+		return BadEncodingLimitsExceeded
+	}
+	dec.depth++
+	return nil
+}
+
+func (dec *BinaryDecoder) leaveNested() {
+	dec.depth--
 }
 
 type decoderFunc func(*BinaryDecoder, unsafe.Pointer) error
@@ -767,6 +782,10 @@ func (dec *BinaryDecoder) ReadLocalizedText(value *LocalizedText) error {
 
 // ReadExtensionObject reads an Extensionobject.
 func (dec *BinaryDecoder) ReadExtensionObject(value *ExtensionObject) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	var nodeID NodeID
 	if err := dec.ReadNodeID(&nodeID); err != nil {
 		return BadDecodingError
@@ -814,6 +833,10 @@ func (dec *BinaryDecoder) ReadExtensionObject(value *ExtensionObject) error {
 
 // ReadDataValue reads a DataValue.
 func (dec *BinaryDecoder) ReadDataValue(value *DataValue) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	var (
 		v                 Variant
 		statusCode        StatusCode
@@ -864,6 +887,10 @@ func (dec *BinaryDecoder) ReadDataValue(value *DataValue) error {
 
 // ReadVariant reads a Variant.
 func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	var b byte
 	if err := dec.ReadByte(&b); err != nil {
 		return BadDecodingError
@@ -2181,17 +2208,12 @@ func split(level, i, j int, dims []int, vals reflect.Value) reflect.Value {
 	return a
 }
 
-const maxDiagnosticInfoDepth = 100
-
 // ReadDiagnosticInfo reads a DiagnosticInfo.
 func (dec *BinaryDecoder) ReadDiagnosticInfo(value *DiagnosticInfo) error {
-	return dec.readDiagnosticInfo(value, 0)
-}
-
-func (dec *BinaryDecoder) readDiagnosticInfo(value *DiagnosticInfo, depth int) error {
-	if depth > maxDiagnosticInfoDepth {
-		return BadDecodingError
+	if err := dec.enterNested(); err != nil {
+		return err
 	}
+	defer dec.leaveNested()
 	result := DiagnosticInfo{}
 	var b byte
 	if err := dec.ReadByte(&b); err != nil {
@@ -2235,7 +2257,7 @@ func (dec *BinaryDecoder) readDiagnosticInfo(value *DiagnosticInfo, depth int) e
 	}
 	if (b & 64) != 0 {
 		result.InnerDiagnosticInfo = new(DiagnosticInfo)
-		if err := dec.readDiagnosticInfo(result.InnerDiagnosticInfo, depth+1); err != nil {
+		if err := dec.ReadDiagnosticInfo(result.InnerDiagnosticInfo); err != nil {
 			return BadDecodingError
 		}
 	}
