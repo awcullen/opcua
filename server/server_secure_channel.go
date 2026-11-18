@@ -1159,6 +1159,14 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 			}
 
 			plainHeaderSize = 16
+			if ch.securityMode == ua.MessageSecurityModeSignAndEncrypt || ch.securityMode == ua.MessageSecurityModeSign {
+				if ch.symVerifyHMAC == nil || (ch.securityMode == ua.MessageSecurityModeSignAndEncrypt && ch.symDecryptingBlockCipher == nil) {
+					return nil, 0, ua.BadSecureChannelTokenUnknown
+				}
+				if int(messageLength) < plainHeaderSize+sequenceHeaderSize+ch.securityPolicy.SymSignatureSize() {
+					return nil, 0, ua.BadDecodingError
+				}
+			}
 			// decrypt
 			if ch.securityMode == ua.MessageSecurityModeSignAndEncrypt {
 				span := ch.receiveBuffer[plainHeaderSize:count]
@@ -1210,6 +1218,9 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 
 			} else {
 				bodySize = int(messageLength) - plainHeaderSize - sequenceHeaderSize - symSignatureSize
+			}
+			if bodySize < 0 {
+				return nil, 0, ua.BadDecodingError
 			}
 
 			m := plainHeaderSize + sequenceHeaderSize
