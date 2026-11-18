@@ -1307,6 +1307,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]bool, dims[0])
 			for i := range res {
@@ -1335,6 +1338,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1367,6 +1373,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]byte, dims[0])
 			for i := range res {
@@ -1395,6 +1404,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1427,6 +1439,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]uint16, dims[0])
 			for i := range res {
@@ -1455,6 +1470,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1487,6 +1505,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]uint32, dims[0])
 			for i := range res {
@@ -1515,6 +1536,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1547,6 +1571,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]uint64, dims[0])
 			for i := range res {
@@ -1575,6 +1602,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1607,6 +1637,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]float64, dims[0])
 			for i := range res {
@@ -1635,6 +1668,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1667,6 +1703,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]time.Time, dims[0])
 			for i := range res {
@@ -1695,6 +1734,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1727,6 +1769,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]ByteString, dims[0])
 			for i := range res {
@@ -1755,6 +1800,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1787,6 +1835,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]NodeID, dims[0])
 			for i := range res {
@@ -1815,6 +1866,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1847,6 +1901,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]StatusCode, dims[0])
 			for i := range res {
@@ -1875,6 +1932,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1907,6 +1967,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]LocalizedText, dims[0])
 			for i := range res {
@@ -1935,6 +1998,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1967,6 +2033,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]DataValue, dims[0])
 			for i := range res {
@@ -1995,6 +2064,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -2027,6 +2099,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]DiagnosticInfo, dims[0])
 			for i := range res {
@@ -2051,6 +2126,29 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 	default:
 		return BadDecodingError
 	}
+}
+
+// validArrayDimensions reports whether dims describe exactly n decoded elements.
+func validArrayDimensions(dims []int32, n int) bool {
+	if n == 0 {
+		for _, d := range dims {
+			if d != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	total := int64(1)
+	for _, d := range dims {
+		if d <= 0 {
+			return false
+		}
+		total *= int64(d)
+		if total > int64(n) {
+			return false
+		}
+	}
+	return total == int64(n)
 }
 
 // split recursively creates a multi-dimensional array from a set of values
