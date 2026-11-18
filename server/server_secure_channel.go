@@ -35,6 +35,8 @@ const (
 	defaultMaxMessageSize uint32 = 64 * 1024 * 1024
 	// defaultMaxChunkCount is the default limit on the number of message chunks that may be accepted.
 	defaultMaxChunkCount uint32 = 4 * 1024
+	// minBufferSize is the smallest send or receive buffer size that a client may request.
+	minBufferSize uint32 = 8192
 	// sequenceHeaderSize is the size of the sequence header
 	sequenceHeaderSize int = 8
 	// the minimum number of milliseconds that a Token may be used before being renewed by the client. (5 min)
@@ -234,6 +236,10 @@ func (ch *serverSecureChannel) Open() error {
 
 	default:
 		return ua.BadDecodingError
+	}
+
+	if cliReceiveBufferSize < minBufferSize || cliSendBufferSize < minBufferSize {
+		return ua.BadConnectionRejected
 	}
 
 	var writer = ua.NewWriter(buf)
@@ -1589,6 +1595,9 @@ func calculatePSHA(secret, seed []byte, sizeBytes int, securityPolicyURI string)
 func (ch *serverSecureChannel) read(p []byte) (int, error) {
 	if ch.conn == nil {
 		return 0, ua.BadSecureChannelClosed
+	}
+	if len(p) < 8 {
+		return 0, ua.BadDecodingError
 	}
 
 	var err error
