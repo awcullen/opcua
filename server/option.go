@@ -121,6 +121,19 @@ func WithServerDiagnostics() Option {
 	}
 }
 
+// WithShutdownCountdown sets how long Close publishes SecondsTillShutdown before
+// closing channels, so connected clients can exit gracefully. Zero closes
+// immediately. (default: 3s)
+func WithShutdownCountdown(value time.Duration) Option {
+	return func(srv *Server) error {
+		if value < 0 {
+			return ua.BadConfigurationError
+		}
+		srv.shutdownCountdown = value
+		return nil
+	}
+}
+
 // WithTrace logs all ServiceRequests and ServiceResponses to StdOut.
 func WithTrace() Option {
 	return func(srv *Server) error {
