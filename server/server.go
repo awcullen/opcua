@@ -20,18 +20,20 @@ import (
 )
 
 const (
-	// the minimum number of milliseconds that a session may be unused before being closed by the server. (2 min)
-	minSessionTimeout float64 = 10 * 1000
-	// the maximum number of milliseconds that a session may be unused before being closed by the server. (60 min)
-	maxSessionTimeout float64 = 3600 * 1000
-	// the default number of sessions that may be active. (no limit)
+	// the minimum duration that a session may be unused before being closed by the server.
+	minSessionTimeout time.Duration = 2 * time.Minute
+	// the maximum duration that a session may be unused before being closed by the server.
+	maxSessionTimeout time.Duration = 60 * time.Minute
+	// the default number of sessions that may be active. (zero equals no limit)
 	defaultMaxSessionCount uint32 = 0
-	// the default number of subscriptions that may be active. (no limit)
+	// the default number of subscriptions that may be active. (zero equals no limit)
 	defaultMaxSubscriptionCount uint32 = 0
 	// the default number of worker threads that may be created.
 	defaultMaxWorkerThreads int = 4
 	// the default time Close publishes SecondsTillShutdown before closing channels.
 	defaultShutdownCountdown time.Duration = 3 * time.Second
+	// the default duration to wait for Hello on an incoming connection. (20 seconds)
+	defaultHelloTimeout time.Duration = 20 * time.Second
 	// the length of nonce in bytes.
 	nonceLength int = 32
 )
@@ -41,7 +43,7 @@ var (
 	nodeset104 []byte
 )
 
-// Server implements an OpcUa server for clients.
+// Server implements an Opc Ua server.
 type Server struct {
 	sync.RWMutex
 	localDescription                     ua.ApplicationDescription
@@ -65,8 +67,10 @@ type Server struct {
 	maxMessageSize                       uint32
 	maxChunkCount                        uint32
 	maxWorkerThreads                     int
+	helloTimeout                         time.Duration
 	serverDiagnostics                    bool
 	trace                                bool
+	allowSecurityPolicyNone              bool
 	localCertificate                     []byte
 	localPrivateKey                      *rsa.PrivateKey
 	closing                              chan struct{}
@@ -83,7 +87,7 @@ type Server struct {
 	serverDiagnosticsSummary             *ua.ServerDiagnosticsSummaryDataType
 	scheduler                            *Scheduler
 	historian                            HistoryReadWriter
-	allowSecurityPolicyNone              bool
+	allowSecurityPolicies                map[string]bool
 	anonymousIdentityAuthenticator       AnonymousIdentityAuthenticator
 	userNameIdentityAuthenticator        UserNameIdentityAuthenticator
 	x509IdentityAuthenticator            X509IdentityAuthenticator
@@ -91,6 +95,8 @@ type Server struct {
 	rolesProvider                        RolesProvider
 	rolePermissions                      []ua.RolePermissionType
 	lastChannelID                        uint32
+	reverseConnectURLs                   []string
+	reverseConnectStateFunc              func(clientURL string, err error)
 }
 
 // New initializes a new instance of the Server.
@@ -113,9 +119,12 @@ func New(localDescription ua.ApplicationDescription, certPath, keyPath, endpoint
 		maxMessageSize:                     defaultMaxMessageSize,
 		maxChunkCount:                      defaultMaxChunkCount,
 		maxWorkerThreads:                   defaultMaxWorkerThreads,
+		helloTimeout:                       defaultHelloTimeout,
 		serverDiagnostics:                  true,
 		shutdownCountdown:                  defaultShutdownCountdown,
 		trace:                              false,
+		allowSecurityPolicyNone:            false,
+		allowSecurityPolicies:              map[string]bool{ua.SecurityPolicyURIBasic256Sha256: true, ua.SecurityPolicyURIAes128Sha256RsaOaep: true, ua.SecurityPolicyURIAes256Sha256RsaPss: true},
 		closing:                            make(chan struct{}),
 		serverUris:                         []string{localDescription.ApplicationURI},
 		state:                              ua.ServerStateUnknown,
@@ -314,6 +323,10 @@ func (srv *Server) ListenAndServe() error {
 	}()
 
 	var wg sync.WaitGroup
+	for _, clientURL := range srv.reverseConnectURLs {
+		wg.Add(1)
+		go srv.reverseConnect(clientURL, &wg)
+	}
 	err = srv.serve(ln, &wg)
 
 	// wait until channels closed
@@ -388,10 +401,19 @@ func (srv *Server) serve(ln net.Listener, wg *sync.WaitGroup) error {
 
 // handleConnection wraps conn in ServerSecureChannel and handles service requests.
 func (srv *Server) handleConnection(conn net.Conn, wg *sync.WaitGroup) {
+	srv.serveConnection(conn, wg, nil)
+}
+
+// serveConnection opens a secure channel on conn and serves it until it closes.
+// opened, when not nil, is called with the result of opening the secure channel.
+func (srv *Server) serveConnection(conn net.Conn, wg *sync.WaitGroup, opened func(error)) {
 	defer conn.Close()
 	defer wg.Done()
 	ch := newServerSecureChannel(srv, conn, srv.trace)
 	err := ch.Open()
+	if opened != nil {
+		opened(err)
+	}
 	if err != nil {
 		// log.Printf("Error opening secure channel. %s\n", err)
 		if c, ok := err.(ua.StatusCode); ok {
@@ -953,7 +975,9 @@ func (srv *Server) initializeNamespace() error {
 
 func (srv *Server) buildEndpointDescriptions() []ua.EndpointDescription {
 	eds := []ua.EndpointDescription{}
-	if srv.allowSecurityPolicyNone {
+
+	// add endpoints with no security policy, if allowed.
+	if srv.allowSecurityPolicyNone || srv.allowSecurityPolicies[ua.SecurityPolicyURINone] {
 		toks := []ua.UserTokenPolicy{}
 		if srv.anonymousIdentityAuthenticator != nil {
 			toks = append(toks, ua.UserTokenPolicy{
@@ -988,13 +1012,21 @@ func (srv *Server) buildEndpointDescriptions() []ua.EndpointDescription {
 		})
 	}
 
-	uris := []string{
+	// build list of security policy uris that are allowed, sorted from least to most secure
+	uris := []string{}
+	for _, uri := range []string{
 		ua.SecurityPolicyURIBasic128Rsa15,
 		ua.SecurityPolicyURIBasic256,
 		ua.SecurityPolicyURIBasic256Sha256,
 		ua.SecurityPolicyURIAes128Sha256RsaOaep,
 		ua.SecurityPolicyURIAes256Sha256RsaPss,
+	} {
+		if srv.allowSecurityPolicies[uri] {
+			uris = append(uris, uri)
+		}
 	}
+
+	// add endpoints with MessageSecurityModeSign.
 	for _, uri := range uris {
 		toks := []ua.UserTokenPolicy{}
 		if srv.anonymousIdentityAuthenticator != nil {
@@ -1029,6 +1061,8 @@ func (srv *Server) buildEndpointDescriptions() []ua.EndpointDescription {
 			UserIdentityTokens:  toks,
 		})
 	}
+
+	// add endpoints with MessageSecurityModeSignAndEncrypt.
 	for _, uri := range uris {
 		toks := []ua.UserTokenPolicy{}
 		if srv.anonymousIdentityAuthenticator != nil {
