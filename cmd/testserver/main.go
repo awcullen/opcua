@@ -144,12 +144,12 @@ func main() {
 			log.Printf("Login %s from %s\n", certs[0].Subject.CommonName, applicationURI)
 			return nil
 		}),
-		server.WithSecurityPolicyNone(),
-		// server.WithInsecureSkipVerify(),
+		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
 		server.WithTrustedCertificatesPaths("./pki/ApplicationInstance_PKI/trusted/certs", "./pki/ApplicationInstance_PKI/trusted/crl"),
 		server.WithIssuerCertificatesPaths("./pki/ApplicationInstance_PKI/issuers/certs", "./pki/ApplicationInstance_PKI/issuers/crl"),
 		server.WithRejectedCertificatesPath("./pki/ApplicationInstance_PKI/rejected"),
 		server.WithServerDiagnostics(),
+		// server.WithInsecureSkipVerify(),
 		// server.WithTrace(),
 	)
 	if err != nil {

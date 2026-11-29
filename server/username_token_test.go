@@ -58,7 +58,7 @@ func TestUserNameIdentityWithAShortPrivateExponent(t *testing.T) {
 		certFile,
 		keyFile,
 		endpointURL,
-		server.WithSecurityPolicyNone(),
+		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
 		server.WithInsecureSkipVerify(),
 		server.WithAuthenticateUserNameIdentityFunc(func(id ua.UserNameIdentity, _ string, _ string) error {
 			if id.UserName != "root" || id.Password != "secret" {
