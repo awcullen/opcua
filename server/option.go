@@ -147,9 +147,9 @@ func WithSecurityPolicyNone() Option {
 	}
 }
 
-// WithSecurityPolicies sets the list of security policies that the server will offer.
-// If not set, the server will offer ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss.
-func WithSecurityPolicies(uris ...string) Option {
+// WithSecurityPolicyURIs sets the list of security policy URIs that the server will allow.
+// If not set, the server will allow ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss.
+func WithSecurityPolicyURIs(uris ...string) Option {
 	return func(srv *Server) error {
 		srv.allowSecurityPolicies = make(map[string]bool, len(uris))
 		for _, uri := range uris {

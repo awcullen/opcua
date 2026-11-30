@@ -32,7 +32,7 @@ func TestDiscoveryNamesTheHostTheClientUsed(t *testing.T) {
 			"./pki/server.crt",
 			"./pki/server.key",
 			endpointURL,
-			server.WithSecurityPolicyNone(),
+			server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
 			server.WithInsecureSkipVerify(),
 		)
 		if err != nil {
