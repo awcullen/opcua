@@ -88,23 +88,23 @@ func NewTestServerAt(endpointURL string, options ...server.Option) (*server.Serv
 						}
 					}
 				}
-				if !valid {
-					return ua.BadUserAccessDenied
-				}
-				// log.Printf("Login %s from %s\n", userIdentity.UserName, applicationURI)
-				return nil
-			}),
-			server.WithAuthenticateX509IdentityFunc(func(userIdentity ua.X509Identity, applicationURI string, endpointURL string) error {
-				_, err := x509.ParseCertificates([]byte(userIdentity.Certificate))
-				if err != nil {
-					return ua.BadUserAccessDenied
-				}
-				// log.Printf("Login %s from %s\n", cert.Subject, applicationURI)
-				return nil
-			}),
-			server.WithSecurityPolicyNone(true),
-			server.WithInsecureSkipVerify(),
-		}, options...)...,
+			}
+			if !valid {
+				return ua.BadUserAccessDenied
+			}
+			// log.Printf("Login %s from %s\n", userIdentity.UserName, applicationURI)
+			return nil
+		}),
+		server.WithAuthenticateX509IdentityFunc(func(userIdentity ua.X509Identity, applicationURI string, endpointURL string) error {
+			_, err := x509.ParseCertificates([]byte(userIdentity.Certificate))
+			if err != nil {
+				return ua.BadUserAccessDenied
+			}
+			// log.Printf("Login %s from %s\n", cert.Subject, applicationURI)
+			return nil
+		}),
+		server.WithSecurityPolicyNone(),
+		server.WithInsecureSkipVerify(),
 	)
 	if err != nil {
 		return nil, err
