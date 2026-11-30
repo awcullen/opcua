@@ -255,10 +255,10 @@ func WithHistorian(historian HistoryReadWriter) Option {
 	}
 }
 
-// WithReverseConnect sets the endpointURLs of clients the server initiates connections to, in addition to
+// WithReverseConnect directs the server to initiate connections to a list of client endpointURLs, in addition to
 // listening for incoming connections. Each endpointURL has the form opc.tcp://[host]:[port]. For each URL,
-// the server opens a socket to the client, sends a ReverseHello message and waits for the client to open
-// a secure channel on that socket, as defined in https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1.3
+// the server opens a socket to the endpoint, sends a ReverseHello message and waits for the client to open
+// a secure channel, as defined in https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1.3
 func WithReverseConnect(endpointURLs ...string) Option {
 	return func(srv *Server) error {
 		for _, clientURL := range endpointURLs {
