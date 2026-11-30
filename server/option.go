@@ -3,6 +3,7 @@
 package server
 
 import (
+	"net/url"
 	"time"
 
 	"github.com/awcullen/opcua/ua"
@@ -108,6 +109,47 @@ func WithHelloTimeout(value time.Duration) Option {
 			return ua.BadInvalidArgument
 		}
 		srv.helloTimeout = value
+		return nil
+	}
+}
+
+// WithReverseConnectClientURLs sets the client URLs that the server connects to for reverse connections.
+// The URLs are in the form opc.tcp://[host]:[port].
+// The interval controls how often the server retries client URLs without a waiting socket.
+func WithReverseConnectClientURLs(urls []string, interval time.Duration) Option {
+	return func(srv *Server) error {
+		targets := make([]reverseConnectTarget, len(urls))
+		for i, clientURL := range urls {
+			u, err := url.Parse(clientURL)
+			if err != nil || u.Host == "" {
+				return ua.BadTCPEndpointURLInvalid
+			}
+			targets[i] = reverseConnectTarget{host: u.Host}
+		}
+		srv.reverseConnectTargets = targets
+		if interval > 0 {
+			srv.reverseConnectInterval = interval
+		}
+		return nil
+	}
+}
+
+// WithReverseConnectTimeout sets how long to wait when dialing a reverse connect client URL.
+func WithReverseConnectTimeout(value time.Duration) Option {
+	return func(srv *Server) error {
+		if value > 0 {
+			srv.reverseConnectTimeout = value
+		}
+		return nil
+	}
+}
+
+// WithReverseConnectRejectTimeout sets how long to wait before retrying a client URL that rejects ReverseHello.
+func WithReverseConnectRejectTimeout(value time.Duration) Option {
+	return func(srv *Server) error {
+		if value > 0 {
+			srv.reverseConnectRejectTimeout = value
+		}
 		return nil
 	}
 }
