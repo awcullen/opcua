@@ -95,8 +95,7 @@ type Server struct {
 	rolesProvider                        RolesProvider
 	rolePermissions                      []ua.RolePermissionType
 	lastChannelID                        uint32
-	reverseConnectURLs                   []string
-	reverseConnectStateFunc              func(clientURL string, err error)
+	clientURLs                           []string
 }
 
 // New initializes a new instance of the Server.
@@ -323,13 +322,14 @@ func (srv *Server) ListenAndServe() error {
 	}()
 
 	var wg sync.WaitGroup
-	for _, clientURL := range srv.reverseConnectURLs {
-		wg.Add(1)
-		go srv.reverseConnect(clientURL, &wg)
+	// start reverse connect workers for each client url
+	for _, clientURL := range srv.clientURLs {
+		wg.Go(func() { srv.reverseConnect(clientURL) })
 	}
+	// start the main listener for incoming connections
 	err = srv.serve(ln, &wg)
 
-	// wait until channels closed
+	// wait until handlers closed
 	wg.Wait()
 
 	// stop workers.
@@ -394,32 +394,21 @@ func (srv *Server) serve(ln net.Listener, wg *sync.WaitGroup) error {
 
 		}
 		delay = 0
-		wg.Add(1)
-		go srv.handleConnection(conn, wg)
+		wg.Go(func() { srv.handleConnection(conn) })
 	}
 }
 
 // handleConnection wraps conn in ServerSecureChannel and handles service requests.
-func (srv *Server) handleConnection(conn net.Conn, wg *sync.WaitGroup) {
-	srv.serveConnection(conn, wg, nil)
-}
-
-// serveConnection opens a secure channel on conn and serves it until it closes.
-// opened, when not nil, is called with the result of opening the secure channel.
-func (srv *Server) serveConnection(conn net.Conn, wg *sync.WaitGroup, opened func(error)) {
+func (srv *Server) handleConnection(conn net.Conn) error {
 	defer conn.Close()
-	defer wg.Done()
 	ch := newServerSecureChannel(srv, conn, srv.trace)
 	err := ch.Open()
-	if opened != nil {
-		opened(err)
-	}
 	if err != nil {
-		// log.Printf("Error opening secure channel. %s\n", err)
+		//log.Printf("Error opening secure channel. %s\n", err)
 		if c, ok := err.(ua.StatusCode); ok {
 			ch.Abort(c, "")
 		}
-		return
+		return err
 	}
 	// log.Printf("Success opening secure channel '%d'.\n", ch.channelID)
 	closing := make(chan struct{})
@@ -435,9 +424,10 @@ func (srv *Server) serveConnection(conn net.Conn, wg *sync.WaitGroup, opened fun
 	err = srv.requestWorker(ch)
 	if err != nil {
 		// log.Printf("Error handling service request for channel id '%d'. %s\n", ch.channelID, err)
-		return
+		return err
 	}
 	// log.Printf("Success closing secure channel '%d'.\n", ch.channelID)
+	return nil
 }
 
 // requestWorker receives service requests from channel and processes them.

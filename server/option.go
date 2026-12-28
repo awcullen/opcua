@@ -255,11 +255,11 @@ func WithHistorian(historian HistoryReadWriter) Option {
 	}
 }
 
-// WithReverseConnect directs the server to initiate connections to a list of client endpointURLs, in addition to
-// listening for incoming connections. Each endpointURL has the form opc.tcp://[host]:[port]. For each URL,
-// the server opens a socket to the endpoint, sends a ReverseHello message and waits for the client to open
-// a secure channel, as defined in https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1.3
-func WithReverseConnect(endpointURLs ...string) Option {
+// WithClientURLs directs the server to send ReverseHello messages to the list of client endpointURLs.
+// Each endpointURL has the form opc.tcp://[host]:[port].
+//
+// See https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1.3
+func WithClientURLs(endpointURLs ...string) Option {
 	return func(srv *Server) error {
 		for _, clientURL := range endpointURLs {
 			u, err := url.Parse(clientURL)
@@ -267,20 +267,7 @@ func WithReverseConnect(endpointURLs ...string) Option {
 				return ua.BadTCPEndpointURLInvalid
 			}
 		}
-		srv.reverseConnectURLs = append(srv.reverseConnectURLs, endpointURLs...)
-		return nil
-	}
-}
-
-// WithReverseConnectStateFunc sets a function the server calls with the state of each
-// reverse connection: a nil error when the client opened a secure channel on a reverse
-// socket, or the error that ended an attempt (a failed dial, a failed ReverseHello, or a
-// peer that sent bytes that did not open a secure channel). A socket the client closed or
-// let time out without sending anything is not reported.
-// The function is called from the goroutine that serves the client and must not block.
-func WithReverseConnectStateFunc(f func(clientURL string, err error)) Option {
-	return func(srv *Server) error {
-		srv.reverseConnectStateFunc = f
+		srv.clientURLs = append(srv.clientURLs, endpointURLs...)
 		return nil
 	}
 }

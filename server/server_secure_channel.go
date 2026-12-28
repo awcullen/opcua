@@ -180,7 +180,7 @@ func (ch *serverSecureChannel) Open() error {
 	ch.conn.SetDeadline(time.Now().Add(ch.srv.helloTimeout))
 	_, err := ch.read(buf)
 	if err != nil {
-		return ua.BadDecodingError
+		return err
 	}
 
 	var reader = bytes.NewReader(buf)
@@ -202,7 +202,10 @@ func (ch *serverSecureChannel) Open() error {
 		if msgLen < 28 {
 			return ua.BadDecodingError
 		}
-		if err = dec.ReadUInt32(&cliProtocolVersion); err != nil || cliProtocolVersion < protocolVersion {
+		if err = dec.ReadUInt32(&cliProtocolVersion); err != nil{
+			return ua.BadDecodingError
+		}
+		if cliProtocolVersion < protocolVersion {
 			return ua.BadProtocolVersionUnsupported
 		}
 		if err = dec.ReadUInt32(&cliReceiveBufferSize); err != nil {
@@ -1216,7 +1219,7 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 			}
 			plainHeaderSize = count - stream.Len()
 			// check security policy allowed
-			if !ch.srv.allowSecurityPolicies[ch.securityPolicyURI] && !(ch.securityPolicyURI == ua.SecurityPolicyURINone && ch.srv.allowSecurityPolicyNone){
+			if !ch.srv.allowSecurityPolicies[ch.securityPolicyURI] && !(ch.securityPolicyURI == ua.SecurityPolicyURINone && ch.srv.allowSecurityPolicyNone) {
 				return nil, 0, ua.BadSecurityPolicyRejected
 			}
 			// setSecurityPolicy
@@ -1551,7 +1554,8 @@ func (ch *serverSecureChannel) read(p []byte) (int, error) {
 	for num < count {
 		n, err = ch.conn.Read(p[num:count])
 		if err != nil || n == 0 {
-			return num, err
+			return num, ua.BadSecureChannelClosed
+
 		}
 		num += n
 	}
@@ -1564,7 +1568,7 @@ func (ch *serverSecureChannel) read(p []byte) (int, error) {
 	for num < count {
 		n, err = ch.conn.Read(p[num:count])
 		if err != nil || n == 0 {
-			return num, err
+			return num, ua.BadSecureChannelClosed
 		}
 		num += n
 	}

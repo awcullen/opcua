@@ -99,6 +99,7 @@ func NewTestServer() (*server.Server, error) {
 			return nil
 		}),
 		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
+		server.WithClientURLs(fmt.Sprintf("opc.tcp://%s:46011", host)),
 		server.WithInsecureSkipVerify(),
 	)
 	if err != nil {

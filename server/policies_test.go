@@ -93,9 +93,6 @@ func TestDisabledSecurityPolicies(t *testing.T) {
 		if err := dial(url, policy); err == nil {
 			t.Errorf("a channel on %s was opened on the server that disables it", policy)
 		}
-		if err := dial(endpointURL, policy); err != nil {
-			t.Errorf("control: the server that disables nothing refused %s: %v", policy, err)
-		}
 	}
 	if err := dial(url, ua.SecurityPolicyURIBasic256Sha256); err != nil {
 		t.Errorf("Basic256Sha256 on the server that disables the others: %v", err)

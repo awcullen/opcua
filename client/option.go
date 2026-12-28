@@ -74,7 +74,7 @@ func WithIssuedIdentity(tokenData []byte) Option {
 	}
 }
 
-// WithApplicationName sets the name of the client application. (default: package name)
+// WithApplicationName sets the name of the client application. (default: 'application')
 func WithApplicationName(value string) Option {
 	return func(c *Client) error {
 		c.applicationName = value
@@ -270,15 +270,6 @@ func WithTransportLimits(maxBufferSize, maxMessageSize, maxChunkCount uint32) Op
 		c.maxBufferSize = maxBufferSize
 		c.maxMessageSize = maxMessageSize
 		c.maxChunkCount = maxChunkCount
-		return nil
-	}
-}
-
-// WithDialer sets the function used to open the connection to the server. (default: net.Dial)
-// See ReverseConnectDialer for a dialer that accepts connections from a server using reverse connect.
-func WithDialer(value Dialer) Option {
-	return func(c *Client) error {
-		c.dialer = value
 		return nil
 	}
 }

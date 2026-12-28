@@ -57,6 +57,7 @@ const (
 // clientSecureChannel implements a secure channel for binary data over Tcp.
 type clientSecureChannel struct {
 	sync.RWMutex
+	conn                                 net.Conn
 	localDescription                     ua.ApplicationDescription
 	timeoutHint                          uint32
 	diagnosticsHint                      uint32
@@ -68,8 +69,6 @@ type clientSecureChannel struct {
 	maxRequestChunkCount                 uint32
 	maxResponseMessageSize               uint32
 	maxResponseChunkCount                uint32
-	conn                                 net.Conn
-	dialer                               Dialer
 	connectTimeout                       time.Duration
 	trustedCertsPath                     string
 	trustedCRLsPath                      string
@@ -125,6 +124,7 @@ type clientSecureChannel struct {
 
 // newClientSecureChannel initializes a new instance of the secure channel.
 func newClientSecureChannel(
+	conn net.Conn,
 	localDescription ua.ApplicationDescription,
 	localCertificate []byte,
 	localPrivateKey *rsa.PrivateKey,
@@ -152,6 +152,7 @@ func newClientSecureChannel(
 ) *clientSecureChannel {
 
 	ch := &clientSecureChannel{
+		conn:                                 conn,
 		localDescription:                     localDescription,
 		endpointURL:                          endpointURL,
 		securityPolicyURI:                    securityPolicyURI,
@@ -296,17 +297,6 @@ func (ch *clientSecureChannel) Open(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-	}
-
-	if ch.dialer != nil {
-		dialCtx, cancel := context.WithTimeout(ctx, ch.connectTimeout)
-		ch.conn, err = ch.dialer(dialCtx, "tcp", remoteURL.Host)
-		cancel()
-	} else {
-		ch.conn, err = net.DialTimeout("tcp", remoteURL.Host, ch.connectTimeout)
-	}
-	if err != nil {
-		return err
 	}
 
 	buf := *(ch.bytesPool.Get().(*[]byte))
