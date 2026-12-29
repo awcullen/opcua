@@ -30,6 +30,8 @@ const (
 	defaultMaxSubscriptionCount uint32 = 0
 	// the default number of worker threads that may be created.
 	defaultMaxWorkerThreads int = 4
+	// the default time Close publishes SecondsTillShutdown before closing channels.
+	defaultShutdownCountdown time.Duration = 3 * time.Second
 	// the default duration to wait for Hello on an incoming connection. (20 seconds)
 	defaultHelloTimeout time.Duration = 20 * time.Second
 	// the length of nonce in bytes.
@@ -74,6 +76,7 @@ type Server struct {
 	closing                              chan struct{}
 	state                                ua.ServerState
 	secondsTillShutdown                  uint32
+	shutdownCountdown                    time.Duration
 	shutdownReason                       ua.LocalizedText
 	workerpool                           *workerpool.WorkerPool
 	sessionManager                       *SessionManager
@@ -92,6 +95,7 @@ type Server struct {
 	rolesProvider                        RolesProvider
 	rolePermissions                      []ua.RolePermissionType
 	lastChannelID                        uint32
+	clientURLs                           []string
 }
 
 // New initializes a new instance of the Server.
@@ -116,6 +120,7 @@ func New(localDescription ua.ApplicationDescription, certPath, keyPath, endpoint
 		maxWorkerThreads:                   defaultMaxWorkerThreads,
 		helloTimeout:                       defaultHelloTimeout,
 		serverDiagnostics:                  true,
+		shutdownCountdown:                  defaultShutdownCountdown,
 		trace:                              false,
 		allowSecurityPolicyNone:            false,
 		allowSecurityPolicies:              map[string]bool{ua.SecurityPolicyURIBasic256Sha256: true, ua.SecurityPolicyURIAes128Sha256RsaOaep: true, ua.SecurityPolicyURIAes256Sha256RsaPss: true},
@@ -317,9 +322,14 @@ func (srv *Server) ListenAndServe() error {
 	}()
 
 	var wg sync.WaitGroup
+	// start reverse connect workers for each client url
+	for _, clientURL := range srv.clientURLs {
+		wg.Go(func() { srv.sendReverseHello(clientURL) })
+	}
+	// start the main listener for incoming connections
 	err = srv.serve(ln, &wg)
 
-	// wait until channels closed
+	// wait until handlers closed
 	wg.Wait()
 
 	// stop workers.
@@ -337,9 +347,11 @@ func (srv *Server) Close() error {
 
 		// allow for existing clients to exit gracefully
 		srv.shutdownReason = ua.NewLocalizedText("Closing", "")
-		for i := 3; i > 0; i-- {
-			srv.secondsTillShutdown = uint32(i)
-			time.Sleep(time.Second)
+		for remaining := srv.shutdownCountdown; remaining > 0; {
+			srv.secondsTillShutdown = uint32((remaining + time.Second - 1) / time.Second)
+			step := min(remaining, time.Second)
+			time.Sleep(step)
+			remaining -= step
 		}
 		srv.secondsTillShutdown = uint32(0)
 
@@ -382,23 +394,23 @@ func (srv *Server) serve(ln net.Listener, wg *sync.WaitGroup) error {
 
 		}
 		delay = 0
-		wg.Add(1)
-		go srv.handleConnection(conn, wg)
+		wg.Go(func() { srv.handleConnection(conn) })
 	}
 }
 
 // handleConnection wraps conn in ServerSecureChannel and handles service requests.
-func (srv *Server) handleConnection(conn net.Conn, wg *sync.WaitGroup) {
+func (srv *Server) handleConnection(conn net.Conn) error {
 	defer conn.Close()
-	defer wg.Done()
 	ch := newServerSecureChannel(srv, conn, srv.trace)
 	err := ch.Open()
 	if err != nil {
-		// log.Printf("Error opening secure channel. %s\n", err)
+		//log.Printf("Error opening secure channel. %s\n", err)
 		if c, ok := err.(ua.StatusCode); ok {
 			ch.Abort(c, "")
+		} else {
+			ch.Abort(ua.BadInternalError, "")
 		}
-		return
+		return err
 	}
 	// log.Printf("Success opening secure channel '%d'.\n", ch.channelID)
 	closing := make(chan struct{})
@@ -414,9 +426,10 @@ func (srv *Server) handleConnection(conn net.Conn, wg *sync.WaitGroup) {
 	err = srv.requestWorker(ch)
 	if err != nil {
 		// log.Printf("Error handling service request for channel id '%d'. %s\n", ch.channelID, err)
-		return
+		return err
 	}
 	// log.Printf("Success closing secure channel '%d'.\n", ch.channelID)
+	return nil
 }
 
 // requestWorker receives service requests from channel and processes them.

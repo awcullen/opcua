@@ -463,7 +463,7 @@ type {{$s.Name}} struct {
 
 func init() {
 	{{- range $i, $s := .}}
-		RegisterBinaryEncodingID(reflect.TypeOf((*{{$s.Name}})(nil)).Elem(), NewExpandedNodeID(ObjectID{{$s.Name}}EncodingDefaultBinary))
+		RegisterBinaryEncodingID(reflect.TypeFor[{{$s.Name}}](), NewExpandedNodeID(ObjectID{{$s.Name}}EncodingDefaultBinary))
 	{{- end}}
 }
 `

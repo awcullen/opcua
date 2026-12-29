@@ -13,6 +13,8 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"sort"
 	"time"
@@ -56,8 +58,61 @@ func Dial(ctx context.Context, endpointURL string, opts ...Option) (c *Client, e
 		EndpointURL: endpointURL,
 		ProfileURIs: []string{ua.TransportProfileURIUaTcpTransport},
 	}
-	res, err := GetEndpoints(ctx, req)
+
+	remoteURL, err := url.Parse(endpointURL)
 	if err != nil {
+		return nil, err
+	}
+
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", remoteURL.Host)
+	if err != nil {
+		return nil, err
+	}
+
+	ch := newClientSecureChannel(
+		conn,
+		ua.ApplicationDescription{
+			ApplicationName: ua.LocalizedText{Text: "DiscoveryClient"},
+			ApplicationType: ua.ApplicationTypeClient,
+		},
+		nil,
+		nil,
+		req.EndpointURL,
+		ua.SecurityPolicyURINone,
+		ua.MessageSecurityModeNone,
+		nil,
+		defaultConnectTimeout,
+		"",
+		"",
+		"",
+		"",
+		"",
+		false,
+		false,
+		false,
+		false,
+		defaultTimeoutHint,
+		defaultDiagnosticsHint,
+		defaultRequestedLifetime,
+		defaultMaxBufferSize,
+		defaultMaxMessageSize,
+		defaultMaxChunkCount,
+		false,
+	)
+
+	err = ch.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := ch.GetEndpoints(ctx, req)
+	if err != nil {
+		ch.Abort(ctx)
+		return nil, err
+	}
+	err = ch.Close(ctx)
+	if err != nil {
+		ch.Abort(ctx)
 		return nil, err
 	}
 
@@ -117,7 +172,13 @@ func Dial(ctx context.Context, endpointURL string, opts ...Option) (c *Client, e
 		}
 	}
 
+	conn, err = dialer.DialContext(ctx, "tcp", remoteURL.Host)
+	if err != nil {
+		return nil, err
+	}
+
 	cli.channel = newClientSecureChannel(
+		conn,
 		cli.localDescription,
 		cli.localCertificate,
 		cli.localPrivateKey,

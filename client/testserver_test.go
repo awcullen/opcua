@@ -30,7 +30,7 @@ type CustomStruct struct {
 }
 
 func init() {
-	ua.RegisterBinaryEncodingID(reflect.TypeOf(CustomStruct{}), ua.ParseExpandedNodeID("nsu=http://github.com/awcullen/opcua/testserver/;i=12"))
+	ua.RegisterBinaryEncodingID(reflect.TypeFor[CustomStruct](), ua.ParseExpandedNodeID("nsu=http://github.com/awcullen/opcua/testserver/;i=12"))
 }
 
 func NewTestServer() (*server.Server, error) {
@@ -98,7 +98,8 @@ func NewTestServer() (*server.Server, error) {
 			// log.Printf("Login %s from %s\n", cert.Subject, applicationURI)
 			return nil
 		}),
-		server.WithSecurityPolicyNone(),
+		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
+		server.WithClientURLs(fmt.Sprintf("opc.tcp://%s:46011", host)),
 		server.WithInsecureSkipVerify(),
 	)
 	if err != nil {

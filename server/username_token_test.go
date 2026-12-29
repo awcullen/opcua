@@ -47,7 +47,7 @@ func TestUserNameIdentityWithAShortPrivateExponent(t *testing.T) {
 	const port = 46012
 	endpointURL := fmt.Sprintf("opc.tcp://%s:%d", host, port)
 	appURI := fmt.Sprintf("urn:%s:shortexponent", host)
-	certFile, keyFile := writeServerCertificate(t, key, appURI)
+	certFile, keyFile := writeServerCertificate(t, key, host, appURI)
 	srv, err := server.New(
 		ua.ApplicationDescription{
 			ApplicationURI:  appURI,
@@ -58,7 +58,7 @@ func TestUserNameIdentityWithAShortPrivateExponent(t *testing.T) {
 		certFile,
 		keyFile,
 		endpointURL,
-		server.WithSecurityPolicyNone(),
+		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
 		server.WithInsecureSkipVerify(),
 		server.WithAuthenticateUserNameIdentityFunc(func(id ua.UserNameIdentity, _ string, _ string) error {
 			if id.UserName != "root" || id.Password != "secret" {
@@ -106,7 +106,7 @@ func TestUserNameIdentityWithAShortPrivateExponent(t *testing.T) {
 
 // writeServerCertificate writes a self-signed certificate for key to a temporary
 // directory and returns the certificate and key paths.
-func writeServerCertificate(t *testing.T, key *rsa.PrivateKey, appURI string) (string, string) {
+func writeServerCertificate(t *testing.T, key *rsa.PrivateKey, host string, appURI string) (string, string) {
 	t.Helper()
 	uri, _ := url.Parse(appURI)
 	template := x509.Certificate{

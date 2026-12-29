@@ -5,6 +5,7 @@ package client_test
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/awcullen/opcua/client"
 	"github.com/awcullen/opcua/ua"
@@ -14,11 +15,12 @@ import (
 func ExampleClient_CreateSubscription() {
 
 	ctx := context.Background()
+	host, _ := os.Hostname()
 
 	// open a connection to testserver running locally. Testserver is started if not already running.
 	ch, err := client.Dial(
 		ctx,
-		"opc.tcp://localhost:46010",
+		fmt.Sprintf("opc.tcp://%s:46010", host),
 		client.WithInsecureSkipVerify(), // skips verification of server certificate
 	)
 	if err != nil {
@@ -48,8 +50,8 @@ func ExampleClient_CreateSubscription() {
 		TimestampsToReturn: ua.TimestampsToReturnBoth,
 		ItemsToCreate: []ua.MonitoredItemCreateRequest{
 			{
-				ItemToMonitor:  ua.ReadValueID{
-					NodeID: ua.VariableIDServerServerStatusCurrentTime, 
+				ItemToMonitor: ua.ReadValueID{
+					NodeID:      ua.VariableIDServerServerStatusCurrentTime,
 					AttributeID: ua.AttributeIDValue,
 				},
 				MonitoringMode: ua.MonitoringModeReporting,

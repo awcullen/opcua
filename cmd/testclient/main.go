@@ -18,11 +18,12 @@ import (
 func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
+	host, _ := os.Hostname()
 
 	// open a connection to testserver running locally.
 	ch, err := client.Dial(
 		ctx,
-		"opc.tcp://localhost:46010",
+		fmt.Sprintf("opc.tcp://%s:46010", host),
 		client.WithInsecureSkipVerify(), // skips verification of server certificate
 	)
 	if err != nil {

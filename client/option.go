@@ -74,7 +74,7 @@ func WithIssuedIdentity(tokenData []byte) Option {
 	}
 }
 
-// WithApplicationName sets the name of the client application. (default: package name)
+// WithApplicationName sets the name of the client application. (default: 'application')
 func WithApplicationName(value string) Option {
 	return func(c *Client) error {
 		c.applicationName = value

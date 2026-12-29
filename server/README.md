@@ -61,7 +61,8 @@ func main() {
 				SoftwareVersion:  "0.3.0",
 			}),
 		server.WithAnonymousIdentity(true),
-		server.WithSecurityPolicyNone(true),
+		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, 
+		ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
 		server.WithInsecureSkipVerify(),
 		server.WithServerDiagnostics(true),
 	)

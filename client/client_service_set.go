@@ -4,6 +4,8 @@ package client
 
 import (
 	"context"
+	"net"
+	"net/url"
 
 	"github.com/awcullen/opcua/ua"
 )
@@ -31,7 +33,20 @@ func (ch *clientSecureChannel) GetEndpoints(ctx context.Context, request *ua.Get
 // FindServers returns the Servers known to a Server or Discovery Server.
 // See https://reference.opcfoundation.org/v104/Core/docs/Part4/5.4.2/
 func FindServers(ctx context.Context, request *ua.FindServersRequest) (*ua.FindServersResponse, error) {
+	remoteURL, err := url.Parse(request.EndpointURL)
+	if err != nil {
+		return nil, err
+	}
+
+	var conn net.Conn
+	var dialer net.Dialer
+	conn, err = dialer.DialContext(ctx, "tcp", remoteURL.Host)
+	if err != nil {
+		return nil, err
+	}
+
 	ch := newClientSecureChannel(
+		conn,
 		ua.ApplicationDescription{
 			ApplicationName: ua.LocalizedText{Text: "DiscoveryClient"},
 			ApplicationType: ua.ApplicationTypeClient,
@@ -61,7 +76,7 @@ func FindServers(ctx context.Context, request *ua.FindServersRequest) (*ua.FindS
 		false,
 	)
 
-	err := ch.Open(ctx)
+	err = ch.Open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +96,20 @@ func FindServers(ctx context.Context, request *ua.FindServersRequest) (*ua.FindS
 // GetEndpoints returns the endpoint descriptions supported by the server.
 // See https://reference.opcfoundation.org/v104/Core/docs/Part4/5.4.4/
 func GetEndpoints(ctx context.Context, request *ua.GetEndpointsRequest) (*ua.GetEndpointsResponse, error) {
+	remoteURL, err := url.Parse(request.EndpointURL)
+	if err != nil {
+		return nil, err
+	}
+
+	var conn net.Conn
+	var dialer net.Dialer
+	conn, err = dialer.DialContext(ctx, "tcp", remoteURL.Host)
+	if err != nil {
+		return nil, err
+	}
+
 	ch := newClientSecureChannel(
+		conn,
 		ua.ApplicationDescription{
 			ApplicationName: ua.LocalizedText{Text: "DiscoveryClient"},
 			ApplicationType: ua.ApplicationTypeClient,
@@ -111,7 +139,7 @@ func GetEndpoints(ctx context.Context, request *ua.GetEndpointsRequest) (*ua.Get
 		false,
 	)
 
-	err := ch.Open(ctx)
+	err = ch.Open(ctx)
 	if err != nil {
 		return nil, err
 	}

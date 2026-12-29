@@ -3,6 +3,7 @@
 package server
 
 import (
+	"net/url"
 	"time"
 
 	"github.com/awcullen/opcua/ua"
@@ -120,6 +121,19 @@ func WithServerDiagnostics() Option {
 	}
 }
 
+// WithShutdownCountdown sets how long Close publishes SecondsTillShutdown before
+// closing channels, so connected clients can exit gracefully. Zero closes
+// immediately. (default: 3s)
+func WithShutdownCountdown(value time.Duration) Option {
+	return func(srv *Server) error {
+		if value < 0 {
+			return ua.BadConfigurationError
+		}
+		srv.shutdownCountdown = value
+		return nil
+	}
+}
+
 // WithTrace logs all ServiceRequests and ServiceResponses to StdOut.
 func WithTrace() Option {
 	return func(srv *Server) error {
@@ -147,9 +161,9 @@ func WithSecurityPolicyNone() Option {
 	}
 }
 
-// WithSecurityPolicies sets the list of security policies that the server will offer.
-// If not set, the server will offer ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss.
-func WithSecurityPolicies(uris ...string) Option {
+// WithSecurityPolicyURIs sets the list of security policy URIs that the server will allow.
+// If not set, the server will allow ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss.
+func WithSecurityPolicyURIs(uris ...string) Option {
 	return func(srv *Server) error {
 		srv.allowSecurityPolicies = make(map[string]bool, len(uris))
 		for _, uri := range uris {
@@ -237,6 +251,23 @@ func WithRolePermissions(permissions []ua.RolePermissionType) Option {
 func WithHistorian(historian HistoryReadWriter) Option {
 	return func(srv *Server) error {
 		srv.historian = historian
+		return nil
+	}
+}
+
+// WithClientURLs directs the server to send ReverseHello messages to the list of client endpointURLs.
+// Each endpointURL has the form opc.tcp://[host]:[port].
+//
+// See https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1.3
+func WithClientURLs(endpointURLs ...string) Option {
+	return func(srv *Server) error {
+		for _, clientURL := range endpointURLs {
+			u, err := url.Parse(clientURL)
+			if err != nil || u.Scheme != "opc.tcp" || u.Hostname() == "" || u.Port() == "" {
+				return ua.BadTCPEndpointURLInvalid
+			}
+		}
+		srv.clientURLs = append(srv.clientURLs, endpointURLs...)
 		return nil
 	}
 }
