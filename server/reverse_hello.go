@@ -13,23 +13,22 @@ import (
 	"github.com/jpillora/backoff"
 )
 
-var (
-	// reverseConnectMinDelay is the wait before reconnecting after a failed connection.
+const (
+	// reverseConnectMinDelay is the wait before reconnecting.
 	// It doubles after each consecutive failure, up to reverseConnectMaxDelay.
-	reverseConnectMinDelay = 1 * time.Second
-	reverseConnectMaxDelay = 30 * time.Second
+	reverseConnectMinDelay = 500 * time.Millisecond
+	reverseConnectMaxDelay = 20 * time.Second
 )
 
-// reverseConnect keeps one socket open to the client at clientURL, until the server is closed.
+// sendReverseHello keeps one socket open to the client at clientURL, until the server is closed.
 // See https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1.3
 //
 // It holds at most one socket to the client at a time: the next one is opened only after the
 // previous one closes. Before every dial it waits: the minimum delay after a socket that ended
 // well, or a delay that doubles up to the maximum after a failure. A socket ended well when the
-// client opened a secure channel on it, or sent nothing at all before it closed (a client that
-// had no session to open). A failure is a dial that failed, or a peer that sent bytes that did not
+// client opened a secure channel on it. A failure is a dial that failed, or a peer that sent bytes that did not
 // open a secure channel (a service on a mistyped port), which is backed off like an unreachable one.
-func (srv *Server) reverseConnect(clientURL string) error {
+func (srv *Server) sendReverseHello(clientURL string) error {
 	u, err := url.Parse(clientURL)
 	if err != nil {
 		return err
@@ -52,11 +51,17 @@ func (srv *Server) reverseConnect(clientURL string) error {
 	for {
 		conn, err := dialer.DialContext(ctx, "tcp", u.Host)
 		if err == nil {
-			err = srv.serveReverseConnection(ctx, conn)
-			if err == nil || err == ua.BadSecureChannelClosed {
-				// the connection ended well: reset the backoff.
-				b.Reset()
+			err := srv.writeReverseHello(conn)
+			if err == nil {
+				ch := newServerSecureChannel(srv, conn, srv.trace)
+				err = ch.Open()
+				if err == nil {
+					// opened a secure channel: reset the backoff.
+					b.Reset()
+					srv.requestWorker(ch)
+				}
 			}
+			conn.Close()
 		}
 		select {
 		case <-time.After(b.Duration()):
@@ -65,17 +70,6 @@ func (srv *Server) reverseConnect(clientURL string) error {
 			return ctx.Err()
 		}
 	}
-}
-
-// serveReverseConnection sends the ReverseHello and serves the connection until it closes.
-// It returns nil when the connection ended well, or the error that ended it.
-func (srv *Server) serveReverseConnection(ctx context.Context, conn net.Conn) error {
-	err := srv.writeReverseHello(conn)
-	if err != nil {
-		conn.Close()
-		return err
-	}
-	return srv.handleConnection(conn)
 }
 
 // writeReverseHello writes a ReverseHello message to the connection.

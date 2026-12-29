@@ -19,42 +19,123 @@ import (
 //
 // Multiple goroutines may invoke methods on a Listener simultaneously.
 type Listener interface {
-	// Accept waits for the ReverseHello message and returns a secure channel to the OPC UA server.
-	Accept() (*Client, error)
+	// Accept waits for a ReverseHello message from an OPC UA server at the specified endpoint URL, returning a secure channel with the given options.
+	Accept(endpointURL string, opts ...Option) (*Client, error)
 
 	// Close closes the listener.
 	// Any blocked Accept operations will be unblocked and return errors.
-	Close() error
+	Close()
 }
 
 // Listen creates a Listener that accepts ReverseHello messages from a OPC UAserver.
 //
 // The address should be in the form ":port". Listen listens on all available
-// IP addresses of the local system..
-func Listen(address string, opts ...Option) (Listener, error) {
+// IP addresses of the local system.
+func Listen(address string) (Listener, error) {
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
 	}
-	return &listener{ln: ln, opts: opts}, nil
+	listener := &listener{
+		ln:             ln,
+		acceptRequests: make(chan *acceptRequest, 4),
+		pending:        make(map[string]*acceptRequest),
+		reverseHellos:  make(chan *reverseHello, 4),
+		closed:         make(chan struct{}),
+	}
+	// goroutine to receive reverse hello messages and match to accept requests.
+	go func() {
+		for {
+			select {
+			case op := <-listener.acceptRequests:
+				// log.Printf("Listener received request for %s", op.endpointURL)
+				listener.pending[op.endpointURL] = op
+			case op := <-listener.reverseHellos:
+				// log.Printf("Listener received ReverseHello from %s", op.endpointURL)
+				if out, ok := listener.pending[op.endpointURL]; ok {
+					// log.Printf("Listener matched request for %s", op.endpointURL)
+					delete(listener.pending, op.endpointURL)
+					out.result <- acceptResult{conn: op.conn, err: nil}
+				} else {
+					// log.Printf("Listener found no match for %s", op.endpointURL)
+					op.conn.Close()
+				}
+			case <-listener.closed:
+				// log.Printf("Listener closing")
+				listener.acceptRequests = nil
+				listener.reverseHellos = nil
+				for _, out := range listener.pending {
+					out.result <- acceptResult{conn: nil, err: fmt.Errorf("listener closed")}
+				}
+				return
+			}
+		}
+	}()
+	// goroutine to accept connections and read reverse hello messages.
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, endpointURL, err := readReverseHello(conn)
+			if err != nil {
+				conn.Close()
+				continue
+			}
+			select {
+			case listener.reverseHellos <- &reverseHello{
+				endpointURL: endpointURL,
+				conn:        conn,
+			}:
+			case <-listener.closed:
+				conn.Close()
+			}
+		}
+	}()
+	return listener, nil
 }
 
 type listener struct {
-	ln   net.Listener
-	opts []Option
+	ln             net.Listener
+	closed         chan struct{}
+	reverseHellos  chan *reverseHello
+	acceptRequests chan *acceptRequest
+	pending        map[string]*acceptRequest
 }
 
-// Accept waits for the ReverseHello message and returns a secure channel to the OPC UA server.
-func (ln *listener) Accept() (*Client, error) {
-	conn, err := ln.ln.Accept()
-	if err != nil {
-		return nil, err
+type reverseHello struct {
+	endpointURL string
+	conn        net.Conn
+}
+
+type acceptResult struct {
+	conn net.Conn
+	err  error
+}
+
+type acceptRequest struct {
+	endpointURL string
+	result      chan acceptResult
+}
+
+// Accept waits for a ReverseHello message from an OPC UA server at the specified endpoint URL, returning a secure channel with the given options.
+func (ln *listener) Accept(endpointURL string, opts ...Option) (*Client, error) {
+	if endpointURL == "" {
+		return nil, ua.BadTCPEndpointURLInvalid
 	}
-	_, endpointURL, err := readReverseHello(conn)
-	if err != nil {
-		conn.Close()
-		return nil, err
+	var conn net.Conn
+	request := acceptRequest{endpointURL, make(chan acceptResult, 1)}
+	select {
+	case ln.acceptRequests <- &request:
+	case <-ln.closed:
+		return nil, fmt.Errorf("listener closed")
 	}
+	result := <-request.result
+	if result.err != nil {
+		return nil, result.err
+	}
+	conn = result.conn
 
 	cli := &Client{
 		endpointURL:       endpointURL,
@@ -72,8 +153,8 @@ func (ln *listener) Accept() (*Client, error) {
 		trace:             false,
 	}
 
-	// apply each option to the default
-	for _, opt := range ln.opts {
+	// apply each option to the client.
+	for _, opt := range opts {
 		if err := opt(cli); err != nil {
 			return nil, err
 		}
@@ -119,7 +200,7 @@ func (ln *listener) Accept() (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	err = ch.Open(ctx)
+	err := ch.Open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -190,15 +271,14 @@ func (ln *listener) Accept() (*Client, error) {
 		}
 	}
 
-	conn, err = ln.ln.Accept()
-	if err != nil {
-		return nil, err
+	// open second secure channel.
+	request = acceptRequest{endpointURL, make(chan acceptResult, 1)}
+	ln.acceptRequests <- &request
+	result = <-request.result
+	if result.err != nil {
+		return nil, result.err
 	}
-	_, endpointURL, err = readReverseHello(conn)
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
+	conn = result.conn
 
 	cli.channel = newClientSecureChannel(
 		conn,
@@ -238,8 +318,9 @@ func (ln *listener) Accept() (*Client, error) {
 
 // Close closes the listener.
 // Any blocked Accept operations will be unblocked and return errors.
-func (ln *listener) Close() error {
-	return ln.ln.Close()
+func (ln *listener) Close() {
+	close(ln.closed)
+	ln.ln.Close()
 }
 
 // maxReverseHelloLength limits the ReverseHello message: ServerUri and EndpointUrl are each at most 4096 bytes.

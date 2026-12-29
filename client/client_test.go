@@ -963,7 +963,7 @@ func createNewCertificate(appName, certFile, keyFile string) error {
 		return ua.BadCertificateInvalid
 	}
 	conn.Close()
-	localAddr := conn.LocalAddr().(*net.UDPAddr)
+	ip := conn.LocalAddr().(*net.UDPAddr).IP
 
 	// Create a certificate.
 	applicationURI, _ := url.Parse(fmt.Sprintf("urn:%s:%s", host, appName))
@@ -984,7 +984,7 @@ func createNewCertificate(appName, certFile, keyFile string) error {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 		DNSNames:              []string{host, "localhost"},
-		IPAddresses:           []net.IP{localAddr.IP, []byte{127, 0, 0, 1}},
+		IPAddresses:           []net.IP{ip, []byte{127, 0, 0, 1}},
 		URIs:                  []*url.URL{applicationURI},
 	}
 

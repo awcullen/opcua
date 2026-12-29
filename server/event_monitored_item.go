@@ -154,7 +154,7 @@ func (mi *EventMonitoredItem) SetMonitoringMode(mode ua.MonitoringMode) {
 	mi.startMonitoring()
 }
 
-func (mi *EventMonitoredItem) setQueueSize(queueSize uint32) {
+func (mi *EventMonitoredItem) setQueueSize(_ uint32) {
 	mi.queueSize = maxQueueSize
 
 	// trim to size
@@ -169,7 +169,7 @@ func (mi *EventMonitoredItem) setQueueSize(queueSize uint32) {
 	}
 }
 
-func (mi *EventMonitoredItem) setSamplingInterval(samplingInterval float64) {
+func (mi *EventMonitoredItem) setSamplingInterval(_ float64) {
 	mi.samplingInterval = 0
 }
 

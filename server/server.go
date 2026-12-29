@@ -324,7 +324,7 @@ func (srv *Server) ListenAndServe() error {
 	var wg sync.WaitGroup
 	// start reverse connect workers for each client url
 	for _, clientURL := range srv.clientURLs {
-		wg.Go(func() { srv.reverseConnect(clientURL) })
+		wg.Go(func() { srv.sendReverseHello(clientURL) })
 	}
 	// start the main listener for incoming connections
 	err = srv.serve(ln, &wg)
@@ -407,6 +407,8 @@ func (srv *Server) handleConnection(conn net.Conn) error {
 		//log.Printf("Error opening secure channel. %s\n", err)
 		if c, ok := err.(ua.StatusCode); ok {
 			ch.Abort(c, "")
+		} else {
+			ch.Abort(ua.BadInternalError, "")
 		}
 		return err
 	}

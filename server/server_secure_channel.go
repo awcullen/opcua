@@ -202,7 +202,7 @@ func (ch *serverSecureChannel) Open() error {
 		if msgLen < 28 {
 			return ua.BadDecodingError
 		}
-		if err = dec.ReadUInt32(&cliProtocolVersion); err != nil{
+		if err = dec.ReadUInt32(&cliProtocolVersion); err != nil {
 			return ua.BadDecodingError
 		}
 		if cliProtocolVersion < protocolVersion {
@@ -1507,7 +1507,7 @@ func (ch *serverSecureChannel) handleOpenSecureChannel(requestid uint32, req *ua
 	return nil
 }
 
-func (ch *serverSecureChannel) handleCloseSecureChannel(requestid uint32, req *ua.CloseSecureChannelRequest) error {
+func (ch *serverSecureChannel) handleCloseSecureChannel(_ uint32, _ *ua.CloseSecureChannelRequest) error {
 	return ua.Good
 }
 
@@ -1581,5 +1581,9 @@ func (ch *serverSecureChannel) write(p []byte) (int, error) {
 	if ch.conn == nil {
 		return 0, ua.BadSecureChannelClosed
 	}
-	return ch.conn.Write(p)
+	n, err := ch.conn.Write(p)
+	if err != nil || n == 0 {
+		return n, ua.BadSecureChannelClosed
+	}
+	return n, err
 }
