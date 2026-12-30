@@ -21,14 +21,63 @@ var (
 
 // BinaryDecoder decodes the UA binary protocol.
 type BinaryDecoder struct {
-	r  io.Reader
-	ec EncodingContext
-	bs [8]byte
+	r     io.Reader
+	ec    EncodingContext
+	bs    [8]byte
+	depth int
 }
 
 // NewBinaryDecoder returns a new decoder that reads from an io.Reader.
 func NewBinaryDecoder(r io.Reader, ec EncodingContext) *BinaryDecoder {
-	return &BinaryDecoder{r, ec, [8]byte{}}
+	return &BinaryDecoder{r, ec, [8]byte{}, 0}
+}
+
+const maxDecodingDepth = 100
+
+func (dec *BinaryDecoder) enterNested() error {
+	if dec.depth >= maxDecodingDepth {
+		return BadEncodingLimitsExceeded
+	}
+	dec.depth++
+	return nil
+}
+
+func (dec *BinaryDecoder) leaveNested() {
+	dec.depth--
+}
+
+const (
+	maxPreallocElems = 4096
+	maxPreallocBytes = 65536
+)
+
+// readBytes and readArray grow their result as data arrives, so that a length
+// prefix cannot size an allocation beyond what the peer has actually sent.
+func (dec *BinaryDecoder) readBytes(n int) ([]byte, error) {
+	bs := make([]byte, min(n, maxPreallocBytes))
+	if _, err := io.ReadFull(dec.r, bs); err != nil {
+		return nil, err
+	}
+	for len(bs) < n {
+		m := len(bs)
+		bs = append(bs, make([]byte, min(n-m, m))...)
+		if _, err := io.ReadFull(dec.r, bs[m:]); err != nil {
+			return nil, err
+		}
+	}
+	return bs, nil
+}
+
+func readArray[T any](n int32, read func(*T) error) ([]T, error) {
+	temp := make([]T, 0, min(int(n), maxPreallocElems))
+	for i := 0; i < int(n); i++ {
+		var v T
+		if err := read(&v); err != nil {
+			return nil, err
+		}
+		temp = append(temp, v)
+	}
+	return temp, nil
 }
 
 type decoderFunc func(*BinaryDecoder, unsafe.Pointer) error
@@ -204,21 +253,23 @@ func getSliceDecoder(typ reflect.Type) (decoderFunc, error) {
 			hdr.cap = 0
 			return nil
 		}
-		hdr.data = unsafe.Pointer(reflect.MakeSlice(typ, len, len).Pointer())
-		hdr.len = len
-		hdr.cap = len
-		//decode first element
-		p2 := hdr.data
-		if err := elemDecoder(buf, p2); err != nil {
-			return err
-		}
-		//decode remaining elements
-		for i := 1; i < len; i++ {
-			p2 = unsafe.Pointer(uintptr(p2) + elemSize)
+		size := min(len, maxPreallocElems)
+		val := reflect.MakeSlice(typ, size, size)
+		for i := 0; i < len; i++ {
+			if i == size {
+				size = min(len, size*2)
+				val2 := reflect.MakeSlice(typ, size, size)
+				reflect.Copy(val2, val)
+				val = val2
+			}
+			p2 := unsafe.Pointer(uintptr(val.UnsafePointer()) + uintptr(i)*elemSize)
 			if err := elemDecoder(buf, p2); err != nil {
 				return err
 			}
 		}
+		hdr.data = val.UnsafePointer()
+		hdr.len = len
+		hdr.cap = len
 		return nil
 	}, nil
 }
@@ -447,8 +498,8 @@ func (dec *BinaryDecoder) ReadString(value *string) error {
 		*value = ""
 		return nil
 	}
-	bs := make([]byte, n)
-	if _, err := io.ReadFull(dec.r, bs); err != nil {
+	bs, err := dec.readBytes(int(n))
+	if err != nil {
 		return BadDecodingError
 	}
 	// eliminate alloc of a second byte array and copying from one byte array to another.
@@ -504,8 +555,8 @@ func (dec *BinaryDecoder) ReadByteString(value *ByteString) error {
 		*value = ""
 		return nil
 	}
-	bs := make([]byte, n)
-	if _, err := io.ReadFull(dec.r, bs); err != nil {
+	bs, err := dec.readBytes(int(n))
+	if err != nil {
 		return BadDecodingError
 	}
 	*value = *(*ByteString)(unsafe.Pointer(&bs))
@@ -767,6 +818,10 @@ func (dec *BinaryDecoder) ReadLocalizedText(value *LocalizedText) error {
 
 // ReadExtensionObject reads an Extensionobject.
 func (dec *BinaryDecoder) ReadExtensionObject(value *ExtensionObject) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	var nodeID NodeID
 	if err := dec.ReadNodeID(&nodeID); err != nil {
 		return BadDecodingError
@@ -814,6 +869,10 @@ func (dec *BinaryDecoder) ReadExtensionObject(value *ExtensionObject) error {
 
 // ReadDataValue reads a DataValue.
 func (dec *BinaryDecoder) ReadDataValue(value *DataValue) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	var (
 		v                 Variant
 		statusCode        StatusCode
@@ -864,6 +923,10 @@ func (dec *BinaryDecoder) ReadDataValue(value *DataValue) error {
 
 // ReadVariant reads a Variant.
 func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	var b byte
 	if err := dec.ReadByte(&b); err != nil {
 		return BadDecodingError
@@ -1307,6 +1370,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]bool, dims[0])
 			for i := range res {
@@ -1335,6 +1401,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1367,6 +1436,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]byte, dims[0])
 			for i := range res {
@@ -1395,6 +1467,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1427,6 +1502,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]uint16, dims[0])
 			for i := range res {
@@ -1455,6 +1533,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1487,6 +1568,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]uint32, dims[0])
 			for i := range res {
@@ -1515,6 +1599,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1547,6 +1634,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]uint64, dims[0])
 			for i := range res {
@@ -1575,6 +1665,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1607,6 +1700,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]float64, dims[0])
 			for i := range res {
@@ -1635,6 +1731,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1667,6 +1766,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]time.Time, dims[0])
 			for i := range res {
@@ -1695,6 +1797,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1727,6 +1832,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]ByteString, dims[0])
 			for i := range res {
@@ -1755,6 +1863,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1787,6 +1898,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]NodeID, dims[0])
 			for i := range res {
@@ -1815,6 +1929,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1847,6 +1964,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]StatusCode, dims[0])
 			for i := range res {
@@ -1875,6 +1995,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1907,6 +2030,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]LocalizedText, dims[0])
 			for i := range res {
@@ -1935,6 +2061,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -1967,6 +2096,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]DataValue, dims[0])
 			for i := range res {
@@ -1995,6 +2127,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		}
 		var dims []int32
 		if err := dec.ReadInt32Array(&dims); err != nil {
+			return BadDecodingError
+		}
+		if !validArrayDimensions(dims, len(vals)) {
 			return BadDecodingError
 		}
 		if len(dims) == 2 {
@@ -2027,6 +2162,9 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 		if err := dec.ReadInt32Array(&dims); err != nil {
 			return BadDecodingError
 		}
+		if !validArrayDimensions(dims, len(vals)) {
+			return BadDecodingError
+		}
 		if len(dims) == 2 {
 			res := make([][]DiagnosticInfo, dims[0])
 			for i := range res {
@@ -2051,6 +2189,29 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 	default:
 		return BadDecodingError
 	}
+}
+
+// validArrayDimensions reports whether dims describe exactly n decoded elements.
+func validArrayDimensions(dims []int32, n int) bool {
+	if n == 0 {
+		for _, d := range dims {
+			if d != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	total := int64(1)
+	for _, d := range dims {
+		if d <= 0 {
+			return false
+		}
+		total *= int64(d)
+		if total > int64(n) {
+			return false
+		}
+	}
+	return total == int64(n)
 }
 
 // split recursively creates a multi-dimensional array from a set of values
@@ -2085,42 +2246,53 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 
 // ReadDiagnosticInfo reads a DiagnosticInfo.
 func (dec *BinaryDecoder) ReadDiagnosticInfo(value *DiagnosticInfo) error {
+	if err := dec.enterNested(); err != nil {
+		return err
+	}
+	defer dec.leaveNested()
 	result := DiagnosticInfo{}
 	var b byte
 	if err := dec.ReadByte(&b); err != nil {
 		return BadDecodingError
 	}
 	if (b & 1) != 0 {
+		result.SymbolicID = new(int32)
 		if err := dec.ReadInt32(result.SymbolicID); err != nil {
 			return BadDecodingError
 		}
 	}
 	if (b & 2) != 0 {
+		result.NamespaceURI = new(int32)
 		if err := dec.ReadInt32(result.NamespaceURI); err != nil {
 			return BadDecodingError
 		}
 	}
 	if (b & 8) != 0 {
+		result.Locale = new(int32)
 		if err := dec.ReadInt32(result.Locale); err != nil {
 			return BadDecodingError
 		}
 	}
 	if (b & 4) != 0 {
+		result.LocalizedText = new(int32)
 		if err := dec.ReadInt32(result.LocalizedText); err != nil {
 			return BadDecodingError
 		}
 	}
 	if (b & 16) != 0 {
+		result.AdditionalInfo = new(string)
 		if err := dec.ReadString(result.AdditionalInfo); err != nil {
 			return BadDecodingError
 		}
 	}
 	if (b & 32) != 0 {
+		result.InnerStatusCode = new(StatusCode)
 		if err := dec.ReadStatusCode(result.InnerStatusCode); err != nil {
 			return BadDecodingError
 		}
 	}
 	if (b & 64) != 0 {
+		result.InnerDiagnosticInfo = new(DiagnosticInfo)
 		if err := dec.ReadDiagnosticInfo(result.InnerDiagnosticInfo); err != nil {
 			return BadDecodingError
 		}
@@ -2139,11 +2311,9 @@ func (dec *BinaryDecoder) ReadBooleanArray(value *[]bool) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]bool, n)
-	for i := range temp {
-		if err := dec.ReadBoolean(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadBoolean)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2159,11 +2329,9 @@ func (dec *BinaryDecoder) ReadSByteArray(value *[]int8) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]int8, n)
-	for i := range temp {
-		if err := dec.ReadSByte(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadSByte)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2179,8 +2347,8 @@ func (dec *BinaryDecoder) ReadByteArray(value *[]byte) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]byte, n)
-	if _, err := io.ReadFull(dec.r, temp); err != nil {
+	temp, err := dec.readBytes(int(n))
+	if err != nil {
 		return err
 	}
 	*value = temp
@@ -2197,11 +2365,9 @@ func (dec *BinaryDecoder) ReadInt16Array(value *[]int16) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]int16, n)
-	for i := range temp {
-		if err := dec.ReadInt16(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadInt16)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2217,11 +2383,9 @@ func (dec *BinaryDecoder) ReadUInt16Array(value *[]uint16) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]uint16, n)
-	for i := range temp {
-		if err := dec.ReadUInt16(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadUInt16)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2237,11 +2401,9 @@ func (dec *BinaryDecoder) ReadInt32Array(value *[]int32) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]int32, n)
-	for i := range temp {
-		if err := dec.ReadInt32(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadInt32)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2257,11 +2419,9 @@ func (dec *BinaryDecoder) ReadUInt32Array(value *[]uint32) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]uint32, n)
-	for i := range temp {
-		if err := dec.ReadUInt32(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadUInt32)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2277,11 +2437,9 @@ func (dec *BinaryDecoder) ReadInt64Array(value *[]int64) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]int64, n)
-	for i := range temp {
-		if err := dec.ReadInt64(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadInt64)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2297,11 +2455,9 @@ func (dec *BinaryDecoder) ReadUInt64Array(value *[]uint64) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]uint64, n)
-	for i := range temp {
-		if err := dec.ReadUInt64(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadUInt64)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2317,11 +2473,9 @@ func (dec *BinaryDecoder) ReadFloatArray(value *[]float32) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]float32, n)
-	for i := range temp {
-		if err := dec.ReadFloat(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadFloat)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2337,11 +2491,9 @@ func (dec *BinaryDecoder) ReadDoubleArray(value *[]float64) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]float64, n)
-	for i := range temp {
-		if err := dec.ReadDouble(&temp[i]); err != nil {
-			return err
-		}
+	temp, err := readArray(n, dec.ReadDouble)
+	if err != nil {
+		return err
 	}
 	*value = temp
 	return nil
@@ -2357,11 +2509,9 @@ func (dec *BinaryDecoder) ReadStringArray(value *[]string) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]string, n)
-	for i := range temp {
-		if err := dec.ReadString(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadString)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2377,11 +2527,9 @@ func (dec *BinaryDecoder) ReadDateTimeArray(value *[]time.Time) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]time.Time, n)
-	for i := range temp {
-		if err := dec.ReadDateTime(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadDateTime)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2397,11 +2545,9 @@ func (dec *BinaryDecoder) ReadGUIDArray(value *[]uuid.UUID) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]uuid.UUID, n)
-	for i := range temp {
-		if err := dec.ReadGUID(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadGUID)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2417,11 +2563,9 @@ func (dec *BinaryDecoder) ReadByteStringArray(value *[]ByteString) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]ByteString, n)
-	for i := 0; i < len(temp); i++ {
-		if err := dec.ReadByteString(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadByteString)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2437,11 +2581,9 @@ func (dec *BinaryDecoder) ReadXMLElementArray(value *[]XMLElement) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]XMLElement, n)
-	for i := 0; i < len(temp); i++ {
-		if err := dec.ReadXMLElement(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadXMLElement)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2457,11 +2599,9 @@ func (dec *BinaryDecoder) ReadNodeIDArray(value *[]NodeID) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]NodeID, n)
-	for i := range temp {
-		if err := dec.ReadNodeID(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadNodeID)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2477,11 +2617,9 @@ func (dec *BinaryDecoder) ReadExpandedNodeIDArray(value *[]ExpandedNodeID) error
 		*value = nil
 		return nil
 	}
-	temp := make([]ExpandedNodeID, n)
-	for i := range temp {
-		if err := dec.ReadExpandedNodeID(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadExpandedNodeID)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2497,11 +2635,9 @@ func (dec *BinaryDecoder) ReadStatusCodeArray(value *[]StatusCode) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]StatusCode, n)
-	for i := range temp {
-		if err := dec.ReadStatusCode(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadStatusCode)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2517,11 +2653,9 @@ func (dec *BinaryDecoder) ReadQualifiedNameArray(value *[]QualifiedName) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]QualifiedName, n)
-	for i := range temp {
-		if err := dec.ReadQualifiedName(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadQualifiedName)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2537,11 +2671,9 @@ func (dec *BinaryDecoder) ReadLocalizedTextArray(value *[]LocalizedText) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]LocalizedText, n)
-	for i := range temp {
-		if err := dec.ReadLocalizedText(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadLocalizedText)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2557,11 +2689,9 @@ func (dec *BinaryDecoder) ReadExtensionObjectArray(value *[]ExtensionObject) err
 		*value = nil
 		return nil
 	}
-	temp := make([]ExtensionObject, n)
-	for i := range temp {
-		if err := dec.ReadExtensionObject(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadExtensionObject)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2577,11 +2707,9 @@ func (dec *BinaryDecoder) ReadDataValueArray(value *[]DataValue) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]DataValue, n)
-	for i := 0; i < len(temp); i++ {
-		if err := dec.ReadDataValue(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadDataValue)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2597,11 +2725,9 @@ func (dec *BinaryDecoder) ReadVariantArray(value *[]Variant) error {
 		*value = nil
 		return nil
 	}
-	temp := make([]Variant, n)
-	for i := 0; i < len(temp); i++ {
-		if err := dec.ReadVariant(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadVariant)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil
@@ -2617,11 +2743,9 @@ func (dec *BinaryDecoder) ReadDiagnosticInfoArray(value *[]DiagnosticInfo) error
 		*value = nil
 		return nil
 	}
-	temp := make([]DiagnosticInfo, n)
-	for i := 0; i < len(temp); i++ {
-		if err := dec.ReadDiagnosticInfo(&temp[i]); err != nil {
-			return BadDecodingError
-		}
+	temp, err := readArray(n, dec.ReadDiagnosticInfo)
+	if err != nil {
+		return BadDecodingError
 	}
 	*value = temp
 	return nil

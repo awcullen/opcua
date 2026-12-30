@@ -33,6 +33,8 @@ const (
 	defaultMaxMessageSize uint32 = 64 * 1024 * 1024
 	// defaultMaxChunkCount is the default limit on the number of message chunks that may be accepted.
 	defaultMaxChunkCount uint32 = 4 * 1024
+	// minBufferSize is the smallest send or receive buffer size that a client may request.
+	minBufferSize uint32 = 8192
 	// sequenceHeaderSize is the size of the sequence header
 	sequenceHeaderSize int = 8
 	// the minimum number of milliseconds that a Token may be used before being renewed by the client. (5 min)
@@ -229,6 +231,10 @@ func (ch *serverSecureChannel) Open() error {
 		return ua.BadDecodingError
 	}
 
+	if cliReceiveBufferSize < minBufferSize || cliSendBufferSize < minBufferSize {
+		return ua.BadConnectionRejected
+	}
+
 	var writer = ua.NewWriter(buf)
 	var enc = ua.NewBinaryEncoder(writer, ec)
 
@@ -272,6 +278,18 @@ func (ch *serverSecureChannel) Open() error {
 	}
 
 	ch.securityMode = oscr.SecurityMode
+	switch ch.securityMode {
+	case ua.MessageSecurityModeNone:
+		if ch.securityPolicyURI != ua.SecurityPolicyURINone {
+			return ua.BadSecurityModeRejected
+		}
+	case ua.MessageSecurityModeSign, ua.MessageSecurityModeSignAndEncrypt:
+		if ch.securityPolicyURI == ua.SecurityPolicyURINone {
+			return ua.BadSecurityModeRejected
+		}
+	default:
+		return ua.BadSecurityModeRejected
+	}
 	if ch.securityMode == ua.MessageSecurityModeSignAndEncrypt || ch.securityMode == ua.MessageSecurityModeSign {
 		ch.localNonce = ua.GetNextNonce(ch.securityPolicy.NonceSize())
 	} else {
@@ -331,7 +349,11 @@ func (ch *serverSecureChannel) Open() error {
 			return err
 		}
 		cert := certs[0]
-		ch.remotePublicKey = cert.PublicKey.(*rsa.PublicKey)
+		remotePublicKey, ok := cert.PublicKey.(*rsa.PublicKey)
+		if !ok {
+			return ua.BadSecurityChecksFailed
+		}
+		ch.remotePublicKey = remotePublicKey
 		if len(cert.URIs) > 0 {
 			ch.remoteApplicationURI = cert.URIs[0].String()
 		}
@@ -1037,6 +1059,7 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 	// read chunks
 	var chunkCount int32
 	var isFinal bool
+	var isOpen bool
 
 	for !isFinal {
 		chunkCount++
@@ -1142,6 +1165,14 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 			}
 
 			plainHeaderSize = 16
+			if ch.securityMode == ua.MessageSecurityModeSignAndEncrypt || ch.securityMode == ua.MessageSecurityModeSign {
+				if ch.symVerifyHMAC == nil || (ch.securityMode == ua.MessageSecurityModeSignAndEncrypt && ch.symDecryptingBlockCipher == nil) {
+					return nil, 0, ua.BadSecureChannelTokenUnknown
+				}
+				if int(messageLength) < plainHeaderSize+sequenceHeaderSize+ch.securityPolicy.SymSignatureSize() {
+					return nil, 0, ua.BadDecodingError
+				}
+			}
 			// decrypt
 			if ch.securityMode == ua.MessageSecurityModeSignAndEncrypt {
 				span := ch.receiveBuffer[plainHeaderSize:count]
@@ -1194,6 +1225,9 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 			} else {
 				bodySize = int(messageLength) - plainHeaderSize - sequenceHeaderSize - symSignatureSize
 			}
+			if bodySize < 0 {
+				return nil, 0, ua.BadDecodingError
+			}
 
 			m := plainHeaderSize + sequenceHeaderSize
 			n := m + bodySize
@@ -1208,16 +1242,35 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 				return nil, 0, ua.BadDecodingError
 			}
 			// asymmetric header
-			if err := decoder.ReadString(&ch.securityPolicyURI); err != nil {
+			var securityPolicyURI string
+			if err := decoder.ReadString(&securityPolicyURI); err != nil {
 				return nil, 0, ua.BadDecodingError
 			}
-			if err := decoder.ReadByteArray(&ch.remoteCertificate); err != nil {
+			var remoteCertificate []byte
+			if err := decoder.ReadByteArray(&remoteCertificate); err != nil {
 				return nil, 0, ua.BadDecodingError
 			}
 			if err := decoder.ReadByteArray(&ch.remoteCertificateThumbprint); err != nil {
 				return nil, 0, ua.BadDecodingError
 			}
 			plainHeaderSize = count - stream.Len()
+
+			// pendingTokenID is zero only until Open issues the first token
+			if ch.pendingTokenID != 0 {
+				if channelID != ch.channelID {
+					return nil, 0, ua.BadTCPSecureChannelUnknown
+				}
+				if securityPolicyURI != ch.securityPolicyURI {
+					return nil, 0, ua.BadSecurityPolicyRejected
+				}
+				if !bytes.Equal(remoteCertificate, ch.remoteCertificate) {
+					return nil, 0, ua.BadSecurityChecksFailed
+				}
+			}
+			ch.securityPolicyURI = securityPolicyURI
+			ch.remoteCertificate = remoteCertificate
+			isOpen = true
+
 			// check security policy allowed
 			if !ch.srv.allowSecurityPolicies[ch.securityPolicyURI] && !(ch.securityPolicyURI == ua.SecurityPolicyURINone && ch.srv.allowSecurityPolicyNone) {
 				return nil, 0, ua.BadSecurityPolicyRejected
@@ -1262,7 +1315,7 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 				}
 
 				if crts, err := x509.ParseCertificates(ch.remoteCertificate); err == nil && len(crts) > 0 {
-					ch.remotePublicKey = crts[0].PublicKey.(*rsa.PublicKey)
+					ch.remotePublicKey, _ = crts[0].PublicKey.(*rsa.PublicKey)
 				}
 
 				if ch.remotePublicKey == nil {
@@ -1290,6 +1343,9 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 				// verify with remote public key.
 				sigEnd := int(messageLength)
 				sigStart := sigEnd - ch.remotePublicKey.Size()
+				if sigStart < plainHeaderSize+sequenceHeaderSize {
+					return nil, 0, ua.BadDecodingError
+				}
 				err := ch.securityPolicy.RSAVerify(ch.remotePublicKey, ch.receiveBuffer[:sigStart], ch.receiveBuffer[sigStart:sigEnd])
 				if err != nil {
 					return nil, 0, ua.BadDecodingError
@@ -1324,6 +1380,9 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 			} else {
 				bodySize = int(messageLength) - plainHeaderSize - sequenceHeaderSize //- ch.asymRemoteSignatureSize
 			}
+			if bodySize < 0 {
+				return nil, 0, ua.BadDecodingError
+			}
 
 			m := plainHeaderSize + sequenceHeaderSize
 			n := m + bodySize
@@ -1357,6 +1416,9 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 	var nodeID ua.NodeID
 	if err := bodyDecoder.ReadNodeID(&nodeID); err != nil {
 		return nil, 0, ua.BadDecodingError
+	}
+	if (nodeID == ua.ObjectIDOpenSecureChannelRequestEncodingDefaultBinary) != isOpen {
+		return nil, 0, ua.BadSecurityChecksFailed
 	}
 	var temp any
 	switch nodeID {
@@ -1545,6 +1607,9 @@ func (ch *serverSecureChannel) getNextTokenID() uint32 {
 func (ch *serverSecureChannel) read(p []byte) (int, error) {
 	if ch.conn == nil {
 		return 0, ua.BadSecureChannelClosed
+	}
+	if len(p) < 8 {
+		return 0, ua.BadDecodingError
 	}
 
 	var err error
