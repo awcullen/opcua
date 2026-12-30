@@ -87,7 +87,8 @@ func NewTestServer() (*server.Server, error) {
 			// log.Printf("Login %s from %s\n", cert.Subject, applicationURI)
 			return nil
 		}),
-		server.WithSecurityPolicyNone(true),
+		server.WithSecurityPolicyURIs(ua.SecurityPolicyURINone, ua.SecurityPolicyURIBasic256Sha256, ua.SecurityPolicyURIAes128Sha256RsaOaep, ua.SecurityPolicyURIAes256Sha256RsaPss),
+		server.WithClientURLs(fmt.Sprintf("opc.tcp://%s:46011", host)),
 		server.WithInsecureSkipVerify(),
 	)
 	if err != nil {
