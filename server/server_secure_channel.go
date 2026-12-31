@@ -47,6 +47,7 @@ const (
 type serverSecureChannel struct {
 	sync.RWMutex
 	srv                         *Server
+	conn                        net.Conn
 	localCertificate            []byte
 	remoteCertificate           []byte
 	localPrivateKey             *rsa.PrivateKey
@@ -80,6 +81,7 @@ type serverSecureChannel struct {
 	receiveBuffer               []byte
 	bytesPool                   sync.Pool
 	bufferPool                  buffer.PoolAt
+	helloTimeout                time.Duration
 
 	symSignHMAC   hash.Hash
 	symVerifyHMAC hash.Hash
@@ -95,7 +97,6 @@ type serverSecureChannel struct {
 	maxRequestMessageSize  uint32
 	maxRequestChunkCount   uint32
 	endpointURL            string
-	conn                   net.Conn
 }
 
 // newServerSecureChannel initializes a new instance of the UaTcpSecureChannel.
@@ -110,6 +111,7 @@ func newServerSecureChannel(srv *Server, conn net.Conn, trace bool) *serverSecur
 		bytesPool:             sync.Pool{New: func() any { s := make([]byte, srv.maxBufferSize); return &s }},
 		bufferPool:            buffer.NewMemPoolAt(int64(srv.maxBufferSize)),
 		trace:                 trace,
+		helloTimeout:          srv.helloTimeout,
 		channelID:             srv.getNextChannelID(),
 		securityPolicyURI:     ua.SecurityPolicyURINone,
 		securityPolicy:        new(ua.SecurityPolicyNone),
@@ -149,11 +151,17 @@ func (ch *serverSecureChannel) ChannelID() uint32 {
 
 // NamespaceURIs gets the namespace uris.
 func (ch *serverSecureChannel) NamespaceURIs() []string {
+	if ch.srv == nil {
+		return []string{}
+	}
 	return ch.srv.NamespaceUris()
 }
 
 // ServerURIs gets the server uris.
 func (ch *serverSecureChannel) ServerURIs() []string {
+	if ch.srv == nil {
+		return []string{}
+	}
 	return ch.srv.ServerUris()
 }
 
@@ -176,10 +184,14 @@ func (ch *serverSecureChannel) Open() error {
 	ch.Lock()
 	defer ch.Unlock()
 
+	if ch.srv == nil {
+		return ua.BadInternalError
+	}
+
 	// log.Printf("Opening secure channel.\n")
 	buf := *(ch.bytesPool.Get().(*[]byte))
 	defer ch.bytesPool.Put(&buf)
-	ch.conn.SetDeadline(time.Now().Add(ch.srv.helloTimeout))
+	ch.conn.SetDeadline(time.Now().Add(ch.helloTimeout))
 	_, err := ch.read(buf)
 	if err != nil {
 		return err
@@ -296,6 +308,7 @@ func (ch *serverSecureChannel) Open() error {
 		ch.localNonce = []byte{}
 	}
 	ch.remoteNonce = []byte(oscr.ClientNonce)
+
 	for _, ep := range ch.srv.Endpoints() {
 		if ep.TransportProfileURI == ua.TransportProfileURIUaTcpTransport && ep.SecurityPolicyURI == ch.securityPolicyURI && ep.SecurityMode == ch.securityMode {
 			ch.localEndpoint = ep
@@ -328,7 +341,7 @@ func (ch *serverSecureChannel) Open() error {
 			return ua.BadSecurityChecksFailed
 		}
 		certs, err := x509.ParseCertificates(ch.remoteCertificate)
-		if err != nil {
+		if err != nil && len(certs) == 0 {
 			return ua.BadSecurityChecksFailed
 		}
 		err = ua.ValidateCertificate(
@@ -348,14 +361,13 @@ func (ch *serverSecureChannel) Open() error {
 		if err != nil {
 			return err
 		}
-		cert := certs[0]
-		remotePublicKey, ok := cert.PublicKey.(*rsa.PublicKey)
-		if !ok {
+
+		ch.remotePublicKey, _ = certs[0].PublicKey.(*rsa.PublicKey)
+		if ch.remotePublicKey == nil {
 			return ua.BadSecurityChecksFailed
 		}
-		ch.remotePublicKey = remotePublicKey
-		if len(cert.URIs) > 0 {
-			ch.remoteApplicationURI = cert.URIs[0].String()
+		if len(certs[0].URIs) > 0 {
+			ch.remoteApplicationURI = certs[0].URIs[0].String()
 		}
 	}
 
@@ -1043,6 +1055,9 @@ func (ch *serverSecureChannel) sendServiceResponse(response ua.ServiceResponse, 
 func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) {
 	ch.receivingSemaphore.Lock()
 	defer ch.receivingSemaphore.Unlock()
+	if ch.srv == nil {
+		return nil, 0, ua.BadInternalError
+	}
 	var req ua.ServiceRequest
 	var id uint32
 	var plainHeaderSize int
@@ -1059,7 +1074,6 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 	// read chunks
 	var chunkCount int32
 	var isFinal bool
-	var isOpen bool
 
 	for !isFinal {
 		chunkCount++
@@ -1250,13 +1264,18 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 			if err := decoder.ReadByteArray(&remoteCertificate); err != nil {
 				return nil, 0, ua.BadDecodingError
 			}
-			if err := decoder.ReadByteArray(&ch.remoteCertificateThumbprint); err != nil {
+			var remoteCertificateThumbprint []byte
+			if err := decoder.ReadByteArray(&remoteCertificateThumbprint); err != nil {
 				return nil, 0, ua.BadDecodingError
 			}
 			plainHeaderSize = count - stream.Len()
 
 			// pendingTokenID is zero only until Open issues the first token
-			if ch.pendingTokenID != 0 {
+			if ch.pendingTokenID == 0 {
+				ch.securityPolicyURI = securityPolicyURI
+				ch.remoteCertificate = remoteCertificate
+				ch.remoteCertificateThumbprint = remoteCertificateThumbprint
+			} else {
 				if channelID != ch.channelID {
 					return nil, 0, ua.BadTCPSecureChannelUnknown
 				}
@@ -1266,10 +1285,10 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 				if !bytes.Equal(remoteCertificate, ch.remoteCertificate) {
 					return nil, 0, ua.BadSecurityChecksFailed
 				}
+				if !bytes.Equal(remoteCertificateThumbprint, ch.remoteCertificateThumbprint) {
+					return nil, 0, ua.BadSecurityChecksFailed
+				}
 			}
-			ch.securityPolicyURI = securityPolicyURI
-			ch.remoteCertificate = remoteCertificate
-			isOpen = true
 
 			// check security policy allowed
 			if !ch.srv.allowSecurityPolicies[ch.securityPolicyURI] && !(ch.securityPolicyURI == ua.SecurityPolicyURINone && ch.srv.allowSecurityPolicyNone) {
@@ -1417,9 +1436,7 @@ func (ch *serverSecureChannel) readRequest() (ua.ServiceRequest, uint32, error) 
 	if err := bodyDecoder.ReadNodeID(&nodeID); err != nil {
 		return nil, 0, ua.BadDecodingError
 	}
-	if (nodeID == ua.ObjectIDOpenSecureChannelRequestEncodingDefaultBinary) != isOpen {
-		return nil, 0, ua.BadSecurityChecksFailed
-	}
+
 	var temp any
 	switch nodeID {
 

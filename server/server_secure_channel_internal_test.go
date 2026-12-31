@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/awcullen/opcua/ua"
 	"github.com/djherbis/buffer"
@@ -51,7 +52,15 @@ func TestOpenFinalAfterOpenCannotChangeChannelIdentity(t *testing.T) {
 			local, remote := net.Pipe()
 			defer local.Close()
 			defer remote.Close()
+			srv := &Server{
+				maxBufferSize:         defaultMaxBufferSize,
+				localCertificate:      []byte{0},
+				localPrivateKey:       nil,
+				allowSecurityPolicies: map[string]bool{ua.SecurityPolicyURIBasic256Sha256: true},
+				helloTimeout:          15 * time.Second,
+			}
 			ch := &serverSecureChannel{
+				srv:               srv,
 				conn:              local,
 				channelID:         7,
 				pendingTokenID:    1,

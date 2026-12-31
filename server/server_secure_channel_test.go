@@ -4,12 +4,10 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/awcullen/opcua/ua"
-	"github.com/djherbis/buffer"
 )
 
 func TestOpenRejectsHelloWithUndersizedBuffers(t *testing.T) {
@@ -20,26 +18,26 @@ func TestOpenRejectsHelloWithUndersizedBuffers(t *testing.T) {
 	hello := make([]byte, 32)
 	binary.LittleEndian.PutUint32(hello[0:], ua.MessageTypeHello)
 	binary.LittleEndian.PutUint32(hello[4:], 32)
-	binary.LittleEndian.PutUint32(hello[12:], 65535)
+	binary.LittleEndian.PutUint32(hello[8:], 0)      // protocol version
+	binary.LittleEndian.PutUint32(hello[12:], 65535) // receive buffer size
+	binary.LittleEndian.PutUint32(hello[16:], 0)     // send buffer size
+	binary.LittleEndian.PutUint32(hello[20:], 0)     // max message size
+	binary.LittleEndian.PutUint32(hello[24:], 0)     // max chunk count
+	binary.LittleEndian.PutUint32(hello[28:], 0)     // endpoint URL length
+
 	go func() {
 		cliConn.Write(hello)
 		io.Copy(io.Discard, cliConn)
 	}()
-
-	ch := &serverSecureChannel{
-		conn:              srvConn,
-		receiveBufferSize: defaultMaxBufferSize,
-		sendBufferSize:    defaultMaxBufferSize,
-		bytesPool:         sync.Pool{New: func() any { s := make([]byte, defaultMaxBufferSize); return &s }},
-		bufferPool:        buffer.NewMemPoolAt(int64(defaultMaxBufferSize)),
-		tokenExpiration:   time.Now().Add(5 * time.Second),
+	srv := &Server{
+		maxBufferSize:         defaultMaxBufferSize,
+		localCertificate:      []byte{0},
+		localPrivateKey:       nil,
+		allowSecurityPolicies: map[string]bool{ua.SecurityPolicyURIBasic256Sha256: true},
+		helloTimeout:           15 * time.Second,
 	}
+	ch := newServerSecureChannel(srv, srvConn, false)
 
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("Open panicked on Hello with SendBufferSize 0: %v", r)
-		}
-	}()
 	if err := ch.Open(); err != ua.BadConnectionRejected {
 		t.Fatalf("Open() = %v, want %v", err, ua.BadConnectionRejected)
 	}

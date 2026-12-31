@@ -13,7 +13,6 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"hash"
 	"io"
 	"log"
@@ -97,7 +96,7 @@ type clientSecureChannel struct {
 	securityMode                         ua.MessageSecurityMode
 	namespaceURIs                        []string
 	serverURIs                           []string
-	closed                               chan struct{}
+	closed                               chan ua.StatusCode
 	sendingSemaphore                     sync.Mutex
 	receivingSemaphore                   sync.Mutex
 	pendingResponsesLock                 sync.Mutex
@@ -259,9 +258,9 @@ func (ch *clientSecureChannel) Request(ctx context.Context, req ua.ServiceReques
 	case <-ctx.Done():
 		cancel()
 		return nil, ua.BadRequestTimeout
-	case <-ch.closed:
+	case status := <-ch.closed:
 		cancel()
-		return nil, ua.BadSecureChannelClosed
+		return nil, status
 	}
 }
 
@@ -428,7 +427,7 @@ func (ch *clientSecureChannel) Open(ctx context.Context) error {
 	}
 
 	ch.pendingResponses = make(map[uint32]*ua.ServiceOperation)
-	ch.closed = make(chan struct{})
+	ch.closed = make(chan ua.StatusCode, 1)
 	ch.channelID = 0
 	ch.tokenID = 0
 	ch.sendingTokenID = 0
@@ -1334,10 +1333,16 @@ func (ch *clientSecureChannel) responseWorker() {
 	for {
 		res, status := ch.readResponse()
 		if status != ua.Good {
+			ch.closed <- status
 			close(ch.closed)
 			return
 		}
-		ch.handleResponse(res)
+		status = ch.handleResponse(res)
+		if status != ua.Good {
+			ch.closed <- status
+			close(ch.closed)
+			return
+		}
 	}
 }
 
@@ -1753,18 +1758,14 @@ func (ch *clientSecureChannel) readResponse() (ua.ServiceResponse, ua.StatusCode
 }
 
 // handleResponse directs the response to the correct handler.
-func (ch *clientSecureChannel) handleResponse(res ua.ServiceResponse) error {
+func (ch *clientSecureChannel) handleResponse(res ua.ServiceResponse) ua.StatusCode {
 	ch.pendingResponsesLock.Lock()
 	defer ch.pendingResponsesLock.Unlock()
 	hnd := res.Header().RequestHandle
 	if op, ok := ch.pendingResponses[hnd]; ok {
 		delete(ch.pendingResponses, hnd)
-		select {
-		case op.ResponseCh() <- res:
-		default:
-			fmt.Println("In handleResponse, responseCh was blocked.")
-		}
-		return nil
+		op.ResponseCh() <- res
+		return ua.Good
 	}
 	return ua.BadUnknownResponse
 }

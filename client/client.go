@@ -98,7 +98,7 @@ func Dial(ctx context.Context, endpointURL string, opts ...Option) (c *Client, e
 		defaultMaxBufferSize,
 		defaultMaxMessageSize,
 		defaultMaxChunkCount,
-		false,
+		cli.trace,
 	)
 
 	err = ch.Open(ctx)

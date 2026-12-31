@@ -68,7 +68,13 @@ func TestReadRequestRejectsOversizedAsymmetricPadding(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()
 	defer clientConn.Close()
-	srv := &Server{maxBufferSize: defaultMaxBufferSize, localCertificate: []byte{0}, localPrivateKey: serverKey}
+	srv := &Server{
+		maxBufferSize:         defaultMaxBufferSize,
+		localCertificate:      []byte{0},
+		localPrivateKey:       serverKey,
+		allowSecurityPolicies: map[string]bool{ua.SecurityPolicyURIBasic256Sha256: true},
+		helloTimeout:          15 * time.Second,
+	}
 	ch := newServerSecureChannel(srv, serverConn, false)
 	ch.receiveBuffer = make([]byte, ch.receiveBufferSize)
 

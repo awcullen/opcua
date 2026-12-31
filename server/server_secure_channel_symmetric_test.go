@@ -62,6 +62,7 @@ func TestReadRequestRejectsMalformedSymmetricChunk(t *testing.T) {
 			cliConn.SetDeadline(time.Now().Add(5 * time.Second))
 
 			ch := &serverSecureChannel{
+				srv:               &Server{},
 				conn:              srvConn,
 				channelID:         1,
 				tokenID:           1,
