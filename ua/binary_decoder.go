@@ -2191,27 +2191,20 @@ func (dec *BinaryDecoder) ReadVariant(value *Variant) error {
 	}
 }
 
-// validArrayDimensions reports whether dims describe exactly n decoded elements.
-func validArrayDimensions(dims []int32, n int) bool {
-	if n == 0 {
-		for _, d := range dims {
-			if d != 0 {
-				return false
-			}
-		}
-		return true
+// validArrayDimensions reports whether dims describe exactly length decoded elements.
+// check if the number of dimensions is 2 or greater and all dimensions have a length greater than 0.
+func validArrayDimensions(dims []int32, length int) bool {
+	if len(dims) < 2{
+		return false
 	}
-	total := int64(1)
-	for _, d := range dims {
-		if d <= 0 {
+	product := int32(1)
+	for _, dim := range dims {
+		if dim <= 0 {
 			return false
 		}
-		total *= int64(d)
-		if total > int64(n) {
-			return false
-		}
+		product *= dim
 	}
-	return total == int64(n)
+	return product == int32(length)
 }
 
 // split recursively creates a multi-dimensional array from a set of values
